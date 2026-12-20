@@ -1,7 +1,6 @@
 //! This module provides error definitions for this crate.
 
-use std::sync::{RwLockReadGuard, TryLockError};
-
+use balatro_tui_core::shared::LockError;
 use thiserror::Error;
 
 /// Defines errors relating to arithmetic operation failures.
@@ -37,8 +36,8 @@ pub enum WidgetError {
     WidgetStateLockError(String),
 }
 
-impl<'guard, T> From<TryLockError<RwLockReadGuard<'guard, T>>> for WidgetError {
-    fn from(source: TryLockError<RwLockReadGuard<'guard, T>>) -> Self {
-        Self::WidgetStateLockError(format!("{source:?}"))
+impl From<LockError> for WidgetError {
+    fn from(source: LockError) -> Self {
+        Self::WidgetStateLockError(source.to_string())
     }
 }

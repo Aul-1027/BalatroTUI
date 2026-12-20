@@ -3,14 +3,18 @@ use ratatui::{
     layout::{Constraint, Flex, Layout, Rect},
     style::Color,
     text::Line,
-    widgets::{StatefulWidget, Widget},
+    widgets::{Block, BorderType, StatefulWidget, Widget},
 };
 
-use super::{text_box::TextBoxWidget, utility::get_line_with_chips};
+use super::{
+    text_box::TextBoxWidget,
+    utility::{render_big_text, unit_widget},
+};
 
 /// Content height for [`RoundScoreWidget`]
-pub const ROUND_SCORE_CONTENT_HEIGHT: u16 = 5;
+pub const ROUND_SCORE_CONTENT_HEIGHT: u16 = 6;
 
+unit_widget! {
 /// [`Widget`] to show current score in the running round.
 ///
 /// Widget construction uses builder pattern which can be started using the
@@ -25,16 +29,7 @@ pub const ROUND_SCORE_CONTENT_HEIGHT: u16 = 5;
 ///
 /// RoundScoreWidget::new().render(area, &mut buffer, &mut score);
 /// ```
-#[derive(Clone, Copy, Debug, Default)]
-pub struct RoundScoreWidget;
-
-impl RoundScoreWidget {
-    /// Create new instance of [`RoundScoreWidget`]
-    #[must_use = "Created round score widget instance must be used."]
-    #[inline]
-    pub const fn new() -> Self {
-        Self {}
-    }
+    RoundScoreWidget
 }
 
 impl StatefulWidget for RoundScoreWidget {
@@ -42,7 +37,10 @@ impl StatefulWidget for RoundScoreWidget {
 
     fn render(self, area: Rect, buf: &mut Buffer, state: &mut Self::State) {
         // Prepare widgets
-        let round_score_content = [Line::from("Round Score").centered()];
+        let round_score_content = [
+            Line::from("Round").centered(),
+            Line::from("Score").centered(),
+        ];
 
         // Prepare areas
         let [inner_area] = Layout::vertical([Constraint::Length(ROUND_SCORE_CONTENT_HEIGHT)])
@@ -50,13 +48,15 @@ impl StatefulWidget for RoundScoreWidget {
             .areas(area);
         let [mut round_score_text_area, round_score_value_area] =
             Layout::horizontal([Constraint::Fill(2), Constraint::Fill(5)]).areas(inner_area);
-        round_score_text_area = Layout::vertical([Constraint::Length(1)])
+        round_score_text_area = Layout::vertical([Constraint::Length(2)])
             .flex(Flex::SpaceAround)
             .areas::<1>(round_score_text_area)[0];
 
         // Render widgets
         TextBoxWidget::new(round_score_content).render(round_score_text_area, buf);
-        TextBoxWidget::bordered([get_line_with_chips(state.to_string(), Color::Red).centered()])
-            .render(round_score_value_area, buf);
+        let value_block = Block::bordered().border_type(BorderType::Rounded);
+        let value_area = value_block.inner(round_score_value_area);
+        value_block.render(round_score_value_area, buf);
+        render_big_text(&state.to_string(), Color::Red, value_area, buf);
     }
 }

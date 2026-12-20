@@ -3,13 +3,23 @@ use ratatui::{
     layout::{Constraint, Flex, Layout, Margin, Rect},
     style::{Color, Stylize},
     text::Line,
-    widgets::Widget,
+    widgets::{Paragraph, StatefulWidget, Widget, Wrap},
 };
 
-use super::{blind_badge::BlindBadgeWidget, text_box::TextBoxWidget, utility::get_line_with_chips};
+use super::{
+    blind_badge::{BlindBadgeWidget, BlindBadgeWidgetState},
+    text_box::TextBoxWidget,
+    utility::get_line_with_chips,
+};
 
-/// Content height for [`RoundInfoWidget`].
-pub const ROUND_INFO_CONTENT_HEIGHT: u16 = 9;
+/// Content height for the blind badge and details of [`RoundInfoWidget`].
+pub const ROUND_INFO_CONTENT_HEIGHT: u16 = 7;
+/// Height reserved below the content for the blind power description.
+pub const ROUND_INFO_DESCRIPTION_HEIGHT: u16 = 2;
+/// Total height for [`RoundInfoWidget`].
+pub const ROUND_INFO_WIDGET_HEIGHT: u16 = ROUND_INFO_CONTENT_HEIGHT + ROUND_INFO_DESCRIPTION_HEIGHT;
+/// Empty columns around the blind badge.
+const BADGE_MARGIN: u16 = 2;
 /// Kerning multiplier for horizontal and vertical print-space equality.
 const KERNING_MULTIPLIER: u16 = 2;
 
@@ -24,38 +34,39 @@ const KERNING_MULTIPLIER: u16 = 2;
 /// [`Self::new()`] method.
 ///
 /// ```
-/// # use ratatui::{buffer::Buffer, layout::Rect, prelude::Widget, style::Color};
-/// # use balatro_tui_widgets::RoundInfoWidget;
+/// # use ratatui::{buffer::Buffer, layout::Rect, prelude::StatefulWidget, style::Color};
+/// # use balatro_tui_widgets::{BlindBadgeWidgetState, RoundInfoWidget};
 /// let area = Rect::new(0, 0, 100, 100);
 /// let mut buffer = Buffer::empty(area);
+/// let mut badge = BlindBadgeWidgetState::new(Color::Red);
 ///
 /// RoundInfoWidget::new()
-///     .blind_color(Color::Red)
-///     .blind_text("Small Blind".to_string())
+///     .blind_text("Small Blind")
+///     .description(Some("Discards 2 random cards"))
 ///     .reward(5)
 ///     .target_score(500)
-///     .render(area, &mut buffer);
+///     .render(area, &mut buffer, &mut badge);
 /// ```
 #[derive(Clone, Debug, Default)]
-pub struct RoundInfoWidget {
+pub struct RoundInfoWidget<'text> {
     /// Text to show on blind bade
-    blind_text: String,
-    /// Color of blind badge
-    blind_color: Color,
+    blind_text: &'text str,
+    /// Description of the blind power, if it has one
+    description: Option<&'text str>,
     /// Reward for clearing the blind
     reward: usize,
     /// Target score required to clear the blind
     target_score: usize,
 }
 
-impl RoundInfoWidget {
+impl<'text> RoundInfoWidget<'text> {
     /// Create new instance of [`RoundInfoWidget`]
     #[must_use = "Created round info widget instance must be used."]
     #[inline]
     pub const fn new() -> Self {
         Self {
-            blind_color: Color::White,
-            blind_text: String::new(),
+            blind_text: "",
+            description: None,
             reward: 0,
             target_score: 0,
         }
@@ -65,17 +76,17 @@ impl RoundInfoWidget {
     /// instance.
     #[must_use = "Round info widget builder returned instance must be used."]
     #[inline]
-    pub fn blind_text(mut self, text: String) -> Self {
+    pub const fn blind_text(mut self, text: &'text str) -> Self {
         self.blind_text = text;
         self
     }
 
-    /// Update the color to be used for blind and return the [`RoundInfoWidget`]
-    /// instance.
+    /// Update the description of the blind power and return the
+    /// [`RoundInfoWidget`] instance.
     #[must_use = "Round info widget builder returned instance must be used."]
     #[inline]
-    pub const fn blind_color(mut self, color: Color) -> Self {
-        self.blind_color = color;
+    pub const fn description(mut self, description: Option<&'text str>) -> Self {
+        self.description = description;
         self
     }
 
@@ -96,8 +107,10 @@ impl RoundInfoWidget {
     }
 }
 
-impl Widget for RoundInfoWidget {
-    fn render(self, area: Rect, buf: &mut Buffer) {
+impl StatefulWidget for RoundInfoWidget<'_> {
+    type State = BlindBadgeWidgetState;
+
+    fn render(self, area: Rect, buf: &mut Buffer, state: &mut Self::State) {
         // Prepare variables
         let round_info_content = [
             Line::from("Score at least").centered(),
@@ -110,9 +123,22 @@ impl Widget for RoundInfoWidget {
         ];
 
         // Prepare areas
-        let [inner_area] = Layout::vertical([Constraint::Length(ROUND_INFO_CONTENT_HEIGHT)])
-            .flex(Flex::Center)
-            .areas(area);
+        let [content_area, description_area] = Layout::vertical([
+            Constraint::Length(ROUND_INFO_CONTENT_HEIGHT),
+            // Blinds without a power use the space to center the content.
+            Constraint::Length(if self.description.is_some() {
+                ROUND_INFO_DESCRIPTION_HEIGHT
+            } else {
+                0
+            }),
+        ])
+        .flex(Flex::Center)
+        .areas(area);
+        // The badge has a margin on its left, so leave the same gap on the right.
+        let inner_area = Rect {
+            width: content_area.width.saturating_sub(BADGE_MARGIN),
+            ..content_area
+        };
         let [blind_badge_area, round_info_area] = Layout::horizontal([
             Constraint::Length(ROUND_INFO_CONTENT_HEIGHT * KERNING_MULTIPLIER),
             Constraint::Fill(1),
@@ -120,12 +146,20 @@ impl Widget for RoundInfoWidget {
         .areas(inner_area);
 
         // Render widgets
-        BlindBadgeWidget::new()
-            .color(self.blind_color)
-            .content(self.blind_text)
-            .render(blind_badge_area.inner(Margin::new(2, 1)), buf);
+        BlindBadgeWidget::new().content(self.blind_text).render(
+            blind_badge_area.inner(Margin::new(BADGE_MARGIN, 1)),
+            buf,
+            state,
+        );
         TextBoxWidget::bordered(round_info_content)
             .flex(Flex::SpaceAround)
             .render(round_info_area, buf);
+        if let Some(description) = self.description {
+            Paragraph::new(description)
+                .italic()
+                .centered()
+                .wrap(Wrap { trim: true })
+                .render(description_area, buf);
+        }
     }
 }

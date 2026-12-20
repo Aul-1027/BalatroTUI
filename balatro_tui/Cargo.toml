@@ -25,22 +25,31 @@ workspace = true
 # missing_errors_doc = "allow"
 # pub_use = "allow"
 
+[features]
+default = ["multithreading", "tokio"]
+# Share game state with `Arc<RwLock<_>>`; uses `Rc<RefCell<_>>` otherwise.
+multithreading = ["balatro_tui_core/multithreading", "balatro_tui_widgets/multithreading"]
+# Drive events with `tokio`; uses `std::sync::mpsc` and a reader thread otherwise.
+tokio = ["dep:tokio", "dep:tokio-util", "dep:futures", "crossterm/event-stream"]
+
 [dependencies]
-balatro_tui_core = { path = "../balatro_tui_core", version = "0.1.1" }
-balatro_tui_widgets = { path = "../balatro_tui_widgets", version = "0.1.1" }
+balatro_tui_core = { path = "../balatro_tui_core", version = "0.1.1", default-features = false }
+balatro_tui_widgets = { path = "../balatro_tui_widgets", version = "0.1.1", default-features = false }
 better-panic = "0.3.0"
 color-eyre = "0.6.3"
-crossterm = { version = "0.28.1", default-features = false, features = ["event-stream"] }
-futures = "0.3.30"
+crossterm = { version = "0.28.1", default-features = false, features = ["events"] }
+futures = { version = "0.3.30", optional = true }
 human-panic = "2.0.1"
 itertools = "0.13.0"
 libc = "0.2.158"
 rand = "0.8.5"
 ratatui = "0.28.1"
-tokio = { version = "1.40.0", features = ["full"] }
-tokio-util = "0.7.12"
+tokio = { version = "1.40.0", features = ["full"], optional = true }
+tokio-util = { version = "0.7.12", optional = true }
 tracing = "0.1.40"
 strip-ansi-escapes = "0.2.0"
+strum = "0.28.0"
 bit-set = "0.8.0"
 
 [dev-dependencies]
+balatro_tui_core = { path = "../balatro_tui_core", version = "0.1.1", default-features = false, features = ["test-util"] }

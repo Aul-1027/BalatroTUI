@@ -1,12 +1,11 @@
 //! This module provides error definitions for this crate.
 
-use std::{
-    num::ParseIntError,
-    sync::{RwLockWriteGuard, TryLockError},
-};
+use std::num::{ParseIntError, TryFromIntError};
 
 use strum::ParseError;
 use thiserror::Error;
+
+use crate::{shared::LockError, shop::ShopError};
 
 /// Defines errors relating to arithmetic operation failures.
 #[derive(Clone, Copy, Debug, Error)]
@@ -31,6 +30,10 @@ pub enum StrumError {
     #[error("Parsing integer property from enum failed: {0:?}")]
     ParseIntError(#[from] ParseIntError),
 
+    /// Signifies that an integer property did not fit the requested type.
+    #[error("Converting integer property from enum failed: {0:?}")]
+    TryFromIntError(#[from] TryFromIntError),
+
     /// Signifies that a property defined using [`strum::EnumProperty`] was not
     /// found on a queried variant.
     #[error("Enum property {property} not found on variant: {variant}")]
@@ -49,11 +52,6 @@ pub enum StrumError {
 /// Defines errors related to scorer and scoring methods.
 #[derive(Clone, Debug, Error)]
 pub enum ScorerError {
-    /// Signifies that the current `ante` has exceeded the maximum possible
-    /// `ante` count of 8.
-    #[error("Current ante has crossed maximum computable ante: {0}")]
-    AnteExceeded(usize),
-
     /// Provides conversion from [`ArithmeticError`] to [`ScorerError`].
     #[error("Arithmetic error occurred in scorer")]
     ArithmeticError(#[from] ArithmeticError),
@@ -84,6 +82,11 @@ pub enum CoreError {
     #[error("Attempted to play hand but no hands remaining")]
     HandsExhaustedError,
 
+    /// Signifies that the power of the boss blind does not allow the play.
+    /// These errors are expected during play.
+    #[error("{0}")]
+    BlindRule(&'static str),
+
     /// Provides conversion from [`ArithmeticError`] to [`ScorerError`].
     #[error("Arithmetic error occurred in core")]
     ArithmeticError(#[from] ArithmeticError),
@@ -92,14 +95,19 @@ pub enum CoreError {
     #[error("Scoring error occurred in scorer")]
     ScorerError(#[from] ScorerError),
 
+    /// Provides conversion from [`ShopError`] to [`CoreError`]. These errors
+    /// are expected during play.
+    #[error("{0}")]
+    ShopError(#[from] ShopError),
+
     /// Provides conversion from [`StrumError`] to [`ScorerError`].
     #[error("Strum error occurred in parsing enum")]
     StrumError(#[from] StrumError),
 }
 
-impl<'guard, T> From<TryLockError<RwLockWriteGuard<'guard, T>>> for CoreError {
+impl From<LockError> for CoreError {
     #[inline]
-    fn from(source: TryLockError<RwLockWriteGuard<'guard, T>>) -> Self {
-        Self::DeckLockError(format!("{source:?}"))
+    fn from(source: LockError) -> Self {
+        Self::DeckLockError(source.to_string())
     }
 }

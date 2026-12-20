@@ -3,17 +3,18 @@ use std::num::NonZeroUsize;
 use ratatui::{
     buffer::Buffer,
     layout::{Constraint, Flex, Layout, Rect},
+    style::Color,
     text::Line,
-    widgets::{StatefulWidget, Widget},
+    widgets::{Block, BorderType, StatefulWidget, Widget},
 };
 
-use super::text_box::TextBoxWidget;
+use super::{text_box::TextBoxWidget, utility::render_big_text};
 
 /// Content height for [`ScorerPreviewWidget`].
-const SCORER_PREVIEW_CONTENT_HEIGHT: u16 = 10;
+pub const SCORER_PREVIEW_CONTENT_HEIGHT: u16 = 7;
 
 /// Render state for [`ScorerPreviewWidget`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct ScorerPreviewWidgetState {
     /// Number of chips counted for the scoring hand.
     pub chips: usize,
@@ -21,9 +22,6 @@ pub struct ScorerPreviewWidgetState {
     pub level: NonZeroUsize,
     /// Multiplier for the scoring hand.
     pub multiplier: usize,
-    /// Text content representing the scoring hand. If [`None`],
-    /// [`ScorerPreviewWidget`] does not display the scoring hand text.
-    pub scoring_hand_text: Option<String>,
 }
 
 /// [`Widget`] to show live scorer preview.
@@ -34,7 +32,6 @@ pub struct ScorerPreviewWidgetState {
 /// ```
 /// # use std::num::NonZeroUsize;
 /// # use ratatui::{buffer::Buffer, layout::Rect, prelude::StatefulWidget};
-/// # use balatro_tui_core::scorer::ScoringHand;
 /// # use balatro_tui_widgets::{ScorerPreviewWidget, ScorerPreviewWidgetState};
 /// let area = Rect::new(0, 0, 100, 100);
 /// let mut buffer = Buffer::empty(area);
@@ -42,10 +39,11 @@ pub struct ScorerPreviewWidgetState {
 ///     chips: 10,
 ///     level: NonZeroUsize::new(2).unwrap(),
 ///     multiplier: 5,
-///     scoring_hand_text: Some(ScoringHand::FourOfAKind.to_string()),
 /// };
 ///
-/// ScorerPreviewWidget::new().render(area, &mut buffer, &mut cards)
+/// ScorerPreviewWidget::new()
+///     .scoring_hand_text(Some("Four of a Kind"))
+///     .render(area, &mut buffer, &mut cards)
 /// ```
 ///
 /// ```
@@ -58,24 +56,38 @@ pub struct ScorerPreviewWidgetState {
 ///     chips: 10,
 ///     level: NonZeroUsize::new(2).unwrap(),
 ///     multiplier: 5,
-///     scoring_hand_text: None,
 /// };
 ///
 /// ScorerPreviewWidget::new().render(area, &mut buffer, &mut cards)
 /// ```
 #[derive(Clone, Copy, Debug, Default)]
-pub struct ScorerPreviewWidget;
+pub struct ScorerPreviewWidget<'text> {
+    /// Text content representing the scoring hand. If [`None`], the scoring
+    /// hand text is not displayed.
+    scoring_hand_text: Option<&'text str>,
+}
 
-impl ScorerPreviewWidget {
+impl<'text> ScorerPreviewWidget<'text> {
     /// Create new instance of [`ScorerPreviewWidget`]
     #[must_use = "Created score preview widget instance must be used."]
     #[inline]
     pub const fn new() -> Self {
-        Self {}
+        Self {
+            scoring_hand_text: None,
+        }
+    }
+
+    /// Update the scoring hand text and return the [`ScorerPreviewWidget`]
+    /// instance.
+    #[must_use = "Score preview widget builder returned instance must be used."]
+    #[inline]
+    pub const fn scoring_hand_text(mut self, text: Option<&'text str>) -> Self {
+        self.scoring_hand_text = text;
+        self
     }
 }
 
-impl StatefulWidget for ScorerPreviewWidget {
+impl StatefulWidget for ScorerPreviewWidget<'_> {
     type State = ScorerPreviewWidgetState;
 
     fn render(self, area: Rect, buf: &mut Buffer, state: &mut Self::State) {
@@ -84,7 +96,7 @@ impl StatefulWidget for ScorerPreviewWidget {
             .flex(Flex::Center)
             .areas(area);
         let [scoring_hand_text_area, scoring_area] =
-            Layout::vertical([Constraint::Length(5), Constraint::Length(5)])
+            Layout::vertical([Constraint::Length(1), Constraint::Length(6)])
                 .flex(Flex::Center)
                 .areas(inner_area);
         let [chips_area, multiply_sign_area, multiplier_area] = Layout::horizontal([
@@ -95,16 +107,20 @@ impl StatefulWidget for ScorerPreviewWidget {
         .areas(scoring_area);
 
         // Render widgets
-        if let Some(hand) = state.scoring_hand_text.as_ref() {
+        if let Some(hand) = self.scoring_hand_text {
             TextBoxWidget::new([Line::from(format!("{} [lvl. {}]", hand, state.level)).centered()])
                 .constraints([Constraint::Length(1)])
                 .render(scoring_hand_text_area, buf);
         }
-        TextBoxWidget::bordered([Line::from(state.chips.to_string()).centered()])
-            .render(chips_area, buf);
-        TextBoxWidget::new([Line::from("\u{d7}".to_owned()).centered()])
-            .render(multiply_sign_area, buf);
-        TextBoxWidget::bordered([Line::from(state.multiplier.to_string()).centered()])
-            .render(multiplier_area, buf);
+        for (value, color, value_area) in [
+            (state.chips, Color::Blue, chips_area),
+            (state.multiplier, Color::Red, multiplier_area),
+        ] {
+            let block = Block::bordered().border_type(BorderType::Rounded);
+            let inner = block.inner(value_area);
+            block.render(value_area, buf);
+            render_big_text(&value.to_string(), color, inner, buf);
+        }
+        render_big_text("x", Color::Red, multiply_sign_area, buf);
     }
 }

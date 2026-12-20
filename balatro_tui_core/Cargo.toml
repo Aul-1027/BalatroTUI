@@ -15,6 +15,14 @@ version.workspace = true
 [lints]
 workspace = true
 
+[features]
+default = ["multithreading"]
+# Share state with `Arc<RwLock<_>>` so it can cross threads. Without it,
+# `Rc<RefCell<_>>` is used.
+multithreading = []
+# Exposes helpers that let tests of dependent crates skip ahead in a run.
+test-util = []
+
 [lib]
 doctest = true
 test = true
@@ -23,7 +31,7 @@ test = true
 itertools = "0.13.0"
 rand = "0.8.5"
 thiserror = "1.0.64"
-strum = { version = "0.26.3", features = ["derive"] }
+strum = { version = "0.28.0", features = ["derive"] }
 unicode-segmentation = "1.11.0"
 
 [dev-dependencies]

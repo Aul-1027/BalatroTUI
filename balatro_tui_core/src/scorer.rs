@@ -4,12 +4,18 @@
 //! decks as well with [`ScoringHand::FlushFive`], [`ScoringHand::FlushHouse`]
 //! and [`ScoringHand::FiveOfAKind`].
 
+use std::{collections::HashMap, num::NonZeroUsize};
+
 use strum::{Display, EnumCount, EnumIter, EnumProperty, EnumString, IntoStaticStr};
 
-use super::card::{Card, Rank, Sortable};
+use super::card::{Card, Enhancement, Rank, Seal, Sortable, Suit};
+use crate::{
+    blind::{Blind, Bosses},
+    joker::{HandContents, Joker},
+};
 use crate::{
     enum_property_ext::EnumPropertyExt,
-    error::{ArithmeticError, ScorerError, StrumError},
+    error::{ArithmeticError, ScorerError},
 };
 
 /// Bit masks for scoring a straight.
@@ -82,7 +88,7 @@ pub enum ScoringHand {
     /// ## Examples
     /// - A♥, A♥, A♥, A♥, A♥
     /// - 9♣, 9♣, 9♣, 9♣, 9♣
-    #[strum(serialize = "Flush Five", props(chips = "160", multiplier = "16"))]
+    #[strum(serialize = "Flush Five", props(chips = 160, multiplier = 16, level_chips = 50, level_multiplier = 3))]
     FlushFive,
     /// [`ScoringHand::FlushHouse`] is scored when played cards have five cards
     /// of the same [`super::card::Suit`] which have two of same [`Rank`] and
@@ -91,7 +97,7 @@ pub enum ScoringHand {
     /// ## Examples
     /// - K♥, K♥, K♥, 10♥, 10♥
     /// - 5♣, 7♣, 5♣, 7♣, 5♣
-    #[strum(serialize = "Flush House", props(chips = "140", multiplier = "14"))]
+    #[strum(serialize = "Flush House", props(chips = 140, multiplier = 14, level_chips = 40, level_multiplier = 4))]
     FlushHouse,
     /// [`ScoringHand::FiveOfAKind`] is scored when played cards have five cards
     /// of the same [`Rank`] regardless of the [`super::card::Suit`].
@@ -99,7 +105,7 @@ pub enum ScoringHand {
     /// ## Examples
     /// - Q♥, Q♣, Q♦, Q♠, Q♥
     /// - 6♣, 6♣, 6♣, 6♣, 6♣
-    #[strum(serialize = "Five of a Kind", props(chips = "120", multiplier = "12"))]
+    #[strum(serialize = "Five of a Kind", props(chips = 120, multiplier = 12, level_chips = 35, level_multiplier = 3))]
     FiveOfAKind,
     /// [`ScoringHand::RoyalFlush`] is scored when played cards have five cards
     /// of the same [`super::card::Suit`] and they form a straight with a high
@@ -107,7 +113,7 @@ pub enum ScoringHand {
     ///
     /// ## Examples
     /// - A♥, K♥, Q♥, J♥, 10♥
-    #[strum(serialize = "Royal Flush", props(chips = "100", multiplier = "8"))]
+    #[strum(serialize = "Royal Flush", props(chips = 100, multiplier = 8, level_chips = 40, level_multiplier = 4))]
     RoyalFlush,
     /// [`ScoringHand::StraightFlush`] is scored when played cards have five
     /// cards of the same [`super::card::Suit`] and they form a straight.
@@ -115,7 +121,7 @@ pub enum ScoringHand {
     /// ## Examples
     /// - 7♣, 6♣, 8♣, 5♣, 4♣
     /// - K♥, Q♥, J♥, 10♥, 9♥
-    #[strum(serialize = "Straight Flush", props(chips = "60", multiplier = "7"))]
+    #[strum(serialize = "Straight Flush", props(chips = 60, multiplier = 7, level_chips = 40, level_multiplier = 4))]
     StraightFlush,
     /// [`ScoringHand::FourOfAKind`] is scored when played cards have four cards
     /// of the same [`Rank`]. The remaining card isn't scored.
@@ -123,7 +129,7 @@ pub enum ScoringHand {
     /// ## Examples
     /// - 7♣, 7♥, 7♦, 7♣, 4♦
     /// - 6♦, 6♥, 5♦, 6♣, 6♥
-    #[strum(serialize = "Four of a Kind", props(chips = "40", multiplier = "4"))]
+    #[strum(serialize = "Four of a Kind", props(chips = 40, multiplier = 4, level_chips = 30, level_multiplier = 3))]
     FourOfAKind,
     /// [`ScoringHand::FullHouse`] is scored when played cards have two cards of
     /// the same [`Rank`] and another three of the same [`Rank`].
@@ -131,14 +137,14 @@ pub enum ScoringHand {
     /// ## Examples
     /// 6♣, 5♥, 5♦, 6♣, 5♦
     /// 3♥, A♥, A♦, A♣, 3♣
-    #[strum(serialize = "Full House", props(chips = "35", multiplier = "4"))]
+    #[strum(serialize = "Full House", props(chips = 35, multiplier = 4, level_chips = 25, level_multiplier = 2))]
     FullHouse,
     /// [`ScoringHand::Flush`] is scored when played cards have five cards of
     /// the same [`super::card::Suit`] regardless of their [`Rank`].
     ///
     /// ## Examples
     /// A♦, 3♦, 5♦, 8♦, 10♦
-    #[strum(serialize = "Flush", props(chips = "30", multiplier = "4"))]
+    #[strum(serialize = "Flush", props(chips = 30, multiplier = 4, level_chips = 15, level_multiplier = 2))]
     Flush,
     /// [`ScoringHand::Straight`] is scored when played cards have five cards
     /// that form a sequence of consecutive [`Rank`] regardless of their
@@ -146,16 +152,16 @@ pub enum ScoringHand {
     ///
     /// ## Examples
     /// 4♣, 6♥, 5♦, 3♣, 7♦
-    #[strum(serialize = "Straight", props(chips = "30", multiplier = "3"))]
+    #[strum(serialize = "Straight", props(chips = 30, multiplier = 3, level_chips = 30, level_multiplier = 3))]
     Straight,
-    #[strum(serialize = "Three of a Kind", props(chips = "20", multiplier = "2"))]
+    #[strum(serialize = "Three of a Kind", props(chips = 20, multiplier = 2, level_chips = 20, level_multiplier = 2))]
     /// [`ScoringHand::ThreeOfAKind`] is scored when played cards have three
     /// cards that have the same [`Rank`]. Rest of the cards are not scored.
     ///
     /// ## Examples
     /// K♥, 6♣, 6♦, 6♥, 10♥
     ThreeOfAKind,
-    #[strum(serialize = "Two Pair", props(chips = "20", multiplier = "2"))]
+    #[strum(serialize = "Two Pair", props(chips = 20, multiplier = 2, level_chips = 20, level_multiplier = 1))]
     /// [`ScoringHand::TwoPair`] is scored when played cards have two cards of
     /// the same [`Rank`] and another two of the same [`Rank`]. Remaining card
     /// isn't scored.
@@ -168,7 +174,7 @@ pub enum ScoringHand {
     ///
     /// ## Examples
     /// 6♣, 6♥, 5♦, 8♣, K♦
-    #[strum(serialize = "Pair", props(chips = "10", multiplier = "2"))]
+    #[strum(serialize = "Pair", props(chips = 10, multiplier = 2, level_chips = 15, level_multiplier = 1))]
     Pair,
     /// [`ScoringHand::HighCard`] is scored when played cards does not satisfy
     /// any other scoring criteria. Only the card with highest [`Rank`] is
@@ -176,8 +182,51 @@ pub enum ScoringHand {
     ///
     /// ## Examples
     /// 2♥, 8♣, 7♦, K♥, 4♥
-    #[strum(serialize = "High Card", props(chips = "5", multiplier = "1"))]
+    #[strum(serialize = "High Card", props(chips = 5, multiplier = 1, level_chips = 10, level_multiplier = 1))]
     HighCard,
+}
+
+/// Tracks the level of each [`ScoringHand`] over a run.
+///
+/// Every hand starts at level `1`. Each level above `1` adds the hand's
+/// `level_chips` and `level_multiplier` on top of its base values.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct HandLevels(HashMap<ScoringHand, NonZeroUsize>);
+
+impl HandLevels {
+    /// Royal flushes are straight flushes and share their level.
+    const fn normalize(scoring_hand: ScoringHand) -> ScoringHand {
+        match scoring_hand {
+            ScoringHand::RoyalFlush => ScoringHand::StraightFlush,
+            other => other,
+        }
+    }
+
+    /// Returns the current level of a hand, defaulting to level `1`.
+    #[must_use = "Level must be used."]
+    pub fn get(&self, scoring_hand: ScoringHand) -> NonZeroUsize {
+        self.0
+            .get(&Self::normalize(scoring_hand))
+            .copied()
+            .unwrap_or(NonZeroUsize::MIN)
+    }
+
+    /// Increases the level of a hand by `1`.
+    pub fn level_up(&mut self, scoring_hand: ScoringHand) -> Result<(), ArithmeticError> {
+        let next = self
+            .get(scoring_hand)
+            .checked_add(1)
+            .ok_or(ArithmeticError::Overflow("addition"))?;
+        _ = self.0.insert(Self::normalize(scoring_hand), next);
+        Ok(())
+    }
+
+    /// Decreases the level of a hand by `1`, down to level `1`.
+    pub fn level_down(&mut self, scoring_hand: ScoringHand) {
+        if let Some(previous) = NonZeroUsize::new(self.get(scoring_hand).get().saturating_sub(1)) {
+            _ = self.0.insert(Self::normalize(scoring_hand), previous);
+        }
+    }
 }
 
 /// Holds information regarding testing for a straight in the played hand.
@@ -194,6 +243,98 @@ struct StraightTestReport {
     pub scored_ranks: Vec<Rank>,
 }
 
+/// Rules of the blind that change how cards are scored.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ScoreRules {
+    /// Cards of this suit are debuffed.
+    pub debuffed_suit: Option<Suit>,
+    /// Face cards are debuffed.
+    pub debuff_faces: bool,
+    /// The base chips and multiplier of hands are halved.
+    pub halve_base: bool,
+    /// Cards that are debuffed because they were played earlier.
+    pub debuffed_cards: Vec<Card>,
+}
+
+impl ScoreRules {
+    /// Rules of a blind. `played_this_ante` are the cards played earlier in
+    /// the ante, which only matter for [`Bosses::Pillar`].
+    #[must_use = "Created rules must be used."]
+    pub fn for_blind(blind: Blind, played_this_ante: &[Card]) -> Self {
+        let Blind::Boss(boss) = blind else {
+            return Self::default();
+        };
+        let mut rules = Self::default();
+
+        match boss {
+            Bosses::Club => rules.debuffed_suit = Some(Suit::Club),
+            Bosses::Goad => rules.debuffed_suit = Some(Suit::Spade),
+            Bosses::Window => rules.debuffed_suit = Some(Suit::Diamond),
+            Bosses::Head => rules.debuffed_suit = Some(Suit::Heart),
+            Bosses::Plant => rules.debuff_faces = true,
+            Bosses::Flint => rules.halve_base = true,
+            Bosses::Pillar => rules.debuffed_cards = played_this_ante.to_vec(),
+            _ => (),
+        }
+
+        rules
+    }
+
+    /// Whether a card is debuffed: it scores no chips and has no effect.
+    #[must_use = "Result must be used."]
+    pub fn is_debuffed(&self, card: &Card) -> bool {
+        self.debuffed_suit == Some(card.suit)
+            || (self.debuff_faces && card.is_face())
+            || self
+                .debuffed_cards
+                .iter()
+                .any(|played| played.rank == card.rank && played.suit == card.suit)
+    }
+}
+
+/// A joker that fired while scoring a hand, and what it added.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct JokerTrigger {
+    /// Position of the joker among the held jokers.
+    pub index: usize,
+    /// Chips the joker added.
+    pub chips: usize,
+    /// Multiplier the joker added.
+    pub multiplier: usize,
+    /// Factor the multiplier was multiplied by, `1` for none.
+    pub x_mult: usize,
+}
+
+/// Step-by-step breakdown of how a played hand was scored. Useful for
+/// presenting the scoring one step at a time.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ScoreBreakdown {
+    /// The hand that was made.
+    pub scoring_hand: ScoringHand,
+    /// Level of the hand at the time it was scored.
+    pub level: NonZeroUsize,
+    /// Base chips of the hand at its level.
+    pub base_chips: usize,
+    /// Chips contributed by each scored card, in scoring order. Debuffed
+    /// cards contribute nothing.
+    pub card_chips: Vec<usize>,
+    /// Multiplier of the hand at its level, including that of scored mult
+    /// cards, before jokers.
+    pub multiplier: usize,
+    /// Jokers that fired, from left to right. Jokers that did not apply to
+    /// the hand are left out.
+    pub joker_triggers: Vec<JokerTrigger>,
+    /// Chips added by jokers.
+    pub joker_chips: usize,
+    /// Multiplier added by jokers (before any multiplying).
+    pub joker_multiplier: usize,
+    /// Money earned while scoring, from gold seals.
+    pub money: usize,
+    /// Final score. Without jokers that multiply, this is `(base_chips +
+    /// sum(card_chips) + joker_chips) * (multiplier + joker_multiplier)`.
+    pub total: usize,
+}
+
 /// Container for static scoring methods.
 ///
 /// [`Scorer::score_cards`] is a wrapper that handles scoring for cards. It
@@ -202,14 +343,28 @@ struct StraightTestReport {
 pub struct Scorer;
 
 impl Scorer {
-    /// Returns chips and multiplier for a [`ScoringHand`].
+    /// Returns chips and multiplier for a [`ScoringHand`] at a given level.
     #[inline]
     pub fn get_chips_and_multiplier(
         scoring_hand: ScoringHand,
-    ) -> Result<(usize, usize), StrumError> {
+        level: NonZeroUsize,
+    ) -> Result<(usize, usize), ScorerError> {
+        let extra_levels = level.get().saturating_sub(1);
+        let scale = |base: &str, per_level: &str| -> Result<usize, ScorerError> {
+            Ok(scoring_hand
+                .get_int_property(base)?
+                .checked_add(
+                    scoring_hand
+                        .get_int_property(per_level)?
+                        .checked_mul(extra_levels)
+                        .ok_or(ArithmeticError::Overflow("multiplication"))?,
+                )
+                .ok_or(ArithmeticError::Overflow("addition"))?)
+        };
+
         Ok((
-            scoring_hand.get_int_property("chips")?,
-            scoring_hand.get_int_property("multiplier")?,
+            scale("chips", "level_chips")?,
+            scale("multiplier", "level_multiplier")?,
         ))
     }
 
@@ -344,28 +499,167 @@ impl Scorer {
     }
 
     /// Score played cards and return the computed score.
-    pub fn score_cards(cards: &[Card]) -> Result<usize, ScorerError> {
-        let (scoring_hand, scored_ranks) = Self::get_scoring_hand(cards)?;
-        let (base_chips, multiplier) =
-            Self::get_chips_and_multiplier(scoring_hand.ok_or(ScorerError::EmptyHandScoredError)?)?;
-        let chips_increment = Self::score_chips_from_ranks(&scored_ranks)?;
-        Ok((base_chips
-            .checked_add(chips_increment)
-            .ok_or(ArithmeticError::Overflow("addition"))?)
-        .checked_mul(multiplier)
-        .ok_or(ArithmeticError::Overflow("multiplication"))?)
+    #[inline]
+    pub fn score_cards(
+        cards: &[Card],
+        levels: &HandLevels,
+        jokers: &[Joker],
+        rules: &ScoreRules,
+    ) -> Result<usize, ScorerError> {
+        Ok(Self::score_breakdown(cards, levels, jokers, rules)?.total)
     }
 
-    /// Return total score from [`Rank`] from cards.
-    #[inline]
-    fn score_chips_from_ranks(ranks: &[Rank]) -> Result<usize, ScorerError> {
-        ranks.iter().try_fold(0, |acc, rank| {
-            let score = rank.get_score()?;
-            Ok::<usize, ScorerError>(
-                score
-                    .checked_add(acc)
-                    .ok_or(ArithmeticError::Overflow("addition"))?,
-            )
+    /// Picks the cards that score, given the ranks that scored.
+    fn pick_scored_cards(cards: &[Card], scored_ranks: &[Rank]) -> Vec<Card> {
+        let mut used = vec![false; cards.len()];
+
+        scored_ranks
+            .iter()
+            .filter_map(|rank| {
+                let index = cards
+                    .iter()
+                    .enumerate()
+                    .find(|(index, card)| {
+                        card.rank == *rank && !used.get(*index).copied().unwrap_or(true)
+                    })
+                    .map(|(index, _)| index)?;
+                *used.get_mut(index)? = true;
+                cards.get(index).copied()
+            })
+            .collect()
+    }
+
+    /// Returns what a hand contains, regardless of which hand is scored.
+    fn get_hand_contents(
+        cards: &[Card],
+        scored_cards: &[Card],
+        scoring_hand: ScoringHand,
+        jokers_held: usize,
+        rules: &ScoreRules,
+    ) -> Result<HandContents, ScorerError> {
+        let rank_groups = cards.sorted_by_rank().grouped_by_rank()?;
+        let pairs = rank_groups.iter().filter(|(_, count)| *count >= 2).count();
+        let counted = scored_cards
+            .iter()
+            .filter(|card| !rules.is_debuffed(card))
+            .collect::<Vec<_>>();
+        let suit_count = |suit: Suit| counted.iter().filter(|card| card.suit == suit).count();
+
+        Ok(HandContents {
+            pair: pairs >= 1,
+            two_pair: pairs >= 2,
+            three_of_a_kind: rank_groups.iter().any(|(_, count)| *count >= 3),
+            four_of_a_kind: rank_groups.iter().any(|(_, count)| *count >= 4),
+            flush: matches!(
+                scoring_hand,
+                ScoringHand::Flush
+                    | ScoringHand::StraightFlush
+                    | ScoringHand::RoyalFlush
+                    | ScoringHand::FlushHouse
+                    | ScoringHand::FlushFive
+            ),
+            straight: matches!(
+                scoring_hand,
+                ScoringHand::Straight | ScoringHand::StraightFlush | ScoringHand::RoyalFlush
+            ),
+            cards_played: cards.len(),
+            jokers_held,
+            face_cards: counted.iter().filter(|card| card.is_face()).count(),
+            diamonds: suit_count(Suit::Diamond),
+            hearts: suit_count(Suit::Heart),
+            spades: suit_count(Suit::Spade),
+            clubs: suit_count(Suit::Club),
+        })
+    }
+
+    /// Score played cards and return every step that went into the score.
+    ///
+    /// Jokers are applied from left to right after the cards have scored.
+    pub fn score_breakdown(
+        cards: &[Card],
+        levels: &HandLevels,
+        jokers: &[Joker],
+        rules: &ScoreRules,
+    ) -> Result<ScoreBreakdown, ScorerError> {
+        let (scoring_hand, scored_ranks) = Self::get_scoring_hand(cards)?;
+        let scoring_hand = scoring_hand.ok_or(ScorerError::EmptyHandScoredError)?;
+        let level = levels.get(scoring_hand);
+        let (mut base_chips, mut hand_multiplier) =
+            Self::get_chips_and_multiplier(scoring_hand, level)?;
+        if rules.halve_base {
+            base_chips = (base_chips / 2).max(1);
+            hand_multiplier = (hand_multiplier / 2).max(1);
+        }
+
+        let scored_cards = Self::pick_scored_cards(cards, &scored_ranks);
+        let mut card_chips = vec![];
+        let mut multiplier = hand_multiplier;
+        let mut money = 0_usize;
+        for card in &scored_cards {
+            if rules.is_debuffed(card) {
+                card_chips.push(0);
+                continue;
+            }
+            // A red seal scores the card a second time.
+            let times = if card.seal == Some(Seal::Red) { 2 } else { 1 };
+            for _ in 0..times {
+                let mut chips = card.rank.get_score()?;
+                match card.enhancement {
+                    Some(Enhancement::Bonus) => {
+                        chips = chips.saturating_add(Enhancement::BONUS_CHIPS);
+                    }
+                    Some(Enhancement::Mult) => {
+                        multiplier = multiplier.saturating_add(Enhancement::MULT_BONUS);
+                    }
+                    Some(Enhancement::Gold) | None => (),
+                }
+                card_chips.push(chips);
+            }
+            if card.seal == Some(Seal::Gold) {
+                money = money.saturating_add(Seal::GOLD_PAYOUT);
+            }
+        }
+
+        let contents =
+            Self::get_hand_contents(cards, &scored_cards, scoring_hand, jokers.len(), rules)?;
+        let mut chips_total = card_chips
+            .iter()
+            .fold(base_chips, |total, chips| total.saturating_add(*chips));
+        let mut multiplier_total = multiplier;
+        let mut joker_triggers = vec![];
+        for (index, joker) in jokers.iter().enumerate() {
+            let bonus = joker.bonus(&contents);
+            if bonus.is_active() {
+                (chips_total, multiplier_total) = bonus.apply(chips_total, multiplier_total);
+                joker_triggers.push(JokerTrigger {
+                    index,
+                    chips: bonus.chips,
+                    multiplier: bonus.mult,
+                    x_mult: bonus.x_mult,
+                });
+            }
+        }
+        let joker_chips = joker_triggers
+            .iter()
+            .fold(0_usize, |total, trigger| total.saturating_add(trigger.chips));
+        let joker_multiplier = joker_triggers
+            .iter()
+            .fold(0_usize, |total, trigger| total.saturating_add(trigger.multiplier));
+        let total = chips_total
+            .checked_mul(multiplier_total)
+            .ok_or(ArithmeticError::Overflow("multiplication"))?;
+
+        Ok(ScoreBreakdown {
+            scoring_hand,
+            level,
+            base_chips,
+            card_chips,
+            multiplier,
+            joker_triggers,
+            joker_chips,
+            joker_multiplier,
+            money,
+            total,
         })
     }
 }
@@ -378,26 +672,11 @@ mod tests {
     #[test]
     fn score_flush_five() {
         let test_cards = [
-            Card {
-                rank: Rank::Ten,
-                suit: Suit::Club,
-            },
-            Card {
-                rank: Rank::Ten,
-                suit: Suit::Club,
-            },
-            Card {
-                rank: Rank::Ten,
-                suit: Suit::Club,
-            },
-            Card {
-                rank: Rank::Ten,
-                suit: Suit::Club,
-            },
-            Card {
-                rank: Rank::Ten,
-                suit: Suit::Club,
-            },
+            Card::new(Rank::Ten, Suit::Club),
+            Card::new(Rank::Ten, Suit::Club),
+            Card::new(Rank::Ten, Suit::Club),
+            Card::new(Rank::Ten, Suit::Club),
+            Card::new(Rank::Ten, Suit::Club),
         ];
 
         assert_eq!(
@@ -409,26 +688,11 @@ mod tests {
     #[test]
     fn score_flush_house() {
         let test_cards = vec![
-            Card {
-                rank: Rank::Eight,
-                suit: Suit::Club,
-            },
-            Card {
-                rank: Rank::Eight,
-                suit: Suit::Club,
-            },
-            Card {
-                rank: Rank::Eight,
-                suit: Suit::Club,
-            },
-            Card {
-                rank: Rank::Three,
-                suit: Suit::Club,
-            },
-            Card {
-                rank: Rank::Three,
-                suit: Suit::Club,
-            },
+            Card::new(Rank::Eight, Suit::Club),
+            Card::new(Rank::Eight, Suit::Club),
+            Card::new(Rank::Eight, Suit::Club),
+            Card::new(Rank::Three, Suit::Club),
+            Card::new(Rank::Three, Suit::Club),
         ];
 
         assert_eq!(
@@ -440,26 +704,11 @@ mod tests {
     #[test]
     fn score_five_of_a_kind() {
         let test_cards = vec![
-            Card {
-                rank: Rank::Ten,
-                suit: Suit::Club,
-            },
-            Card {
-                rank: Rank::Ten,
-                suit: Suit::Heart,
-            },
-            Card {
-                rank: Rank::Ten,
-                suit: Suit::Diamond,
-            },
-            Card {
-                rank: Rank::Ten,
-                suit: Suit::Spade,
-            },
-            Card {
-                rank: Rank::Ten,
-                suit: Suit::Club,
-            },
+            Card::new(Rank::Ten, Suit::Club),
+            Card::new(Rank::Ten, Suit::Heart),
+            Card::new(Rank::Ten, Suit::Diamond),
+            Card::new(Rank::Ten, Suit::Spade),
+            Card::new(Rank::Ten, Suit::Club),
         ];
 
         assert_eq!(
@@ -471,26 +720,11 @@ mod tests {
     #[test]
     fn score_royal_flush() {
         let test_cards = vec![
-            Card {
-                rank: Rank::Queen,
-                suit: Suit::Club,
-            },
-            Card {
-                rank: Rank::Ten,
-                suit: Suit::Club,
-            },
-            Card {
-                rank: Rank::Ace,
-                suit: Suit::Club,
-            },
-            Card {
-                rank: Rank::Jack,
-                suit: Suit::Club,
-            },
-            Card {
-                rank: Rank::King,
-                suit: Suit::Club,
-            },
+            Card::new(Rank::Queen, Suit::Club),
+            Card::new(Rank::Ten, Suit::Club),
+            Card::new(Rank::Ace, Suit::Club),
+            Card::new(Rank::Jack, Suit::Club),
+            Card::new(Rank::King, Suit::Club),
         ];
 
         assert_eq!(
@@ -502,26 +736,11 @@ mod tests {
     #[test]
     fn score_straight_flush() {
         let test_cards = vec![
-            Card {
-                rank: Rank::Eight,
-                suit: Suit::Club,
-            },
-            Card {
-                rank: Rank::Five,
-                suit: Suit::Club,
-            },
-            Card {
-                rank: Rank::Four,
-                suit: Suit::Club,
-            },
-            Card {
-                rank: Rank::Six,
-                suit: Suit::Club,
-            },
-            Card {
-                rank: Rank::Seven,
-                suit: Suit::Club,
-            },
+            Card::new(Rank::Eight, Suit::Club),
+            Card::new(Rank::Five, Suit::Club),
+            Card::new(Rank::Four, Suit::Club),
+            Card::new(Rank::Six, Suit::Club),
+            Card::new(Rank::Seven, Suit::Club),
         ];
 
         assert_eq!(
@@ -533,26 +752,11 @@ mod tests {
     #[test]
     fn score_four_of_a_kind() {
         let test_cards = vec![
-            Card {
-                rank: Rank::Seven,
-                suit: Suit::Club,
-            },
-            Card {
-                rank: Rank::Seven,
-                suit: Suit::Heart,
-            },
-            Card {
-                rank: Rank::Seven,
-                suit: Suit::Diamond,
-            },
-            Card {
-                rank: Rank::Seven,
-                suit: Suit::Spade,
-            },
-            Card {
-                rank: Rank::Three,
-                suit: Suit::Club,
-            },
+            Card::new(Rank::Seven, Suit::Club),
+            Card::new(Rank::Seven, Suit::Heart),
+            Card::new(Rank::Seven, Suit::Diamond),
+            Card::new(Rank::Seven, Suit::Spade),
+            Card::new(Rank::Three, Suit::Club),
         ];
 
         assert_eq!(
@@ -564,26 +768,11 @@ mod tests {
     #[test]
     fn score_full_house() {
         let test_cards = vec![
-            Card {
-                rank: Rank::Eight,
-                suit: Suit::Club,
-            },
-            Card {
-                rank: Rank::Eight,
-                suit: Suit::Club,
-            },
-            Card {
-                rank: Rank::Eight,
-                suit: Suit::Club,
-            },
-            Card {
-                rank: Rank::Three,
-                suit: Suit::Diamond,
-            },
-            Card {
-                rank: Rank::Three,
-                suit: Suit::Diamond,
-            },
+            Card::new(Rank::Eight, Suit::Club),
+            Card::new(Rank::Eight, Suit::Club),
+            Card::new(Rank::Eight, Suit::Club),
+            Card::new(Rank::Three, Suit::Diamond),
+            Card::new(Rank::Three, Suit::Diamond),
         ];
 
         assert_eq!(
@@ -595,26 +784,11 @@ mod tests {
     #[test]
     fn score_flush() {
         let test_cards = vec![
-            Card {
-                rank: Rank::Eight,
-                suit: Suit::Club,
-            },
-            Card {
-                rank: Rank::Five,
-                suit: Suit::Club,
-            },
-            Card {
-                rank: Rank::Jack,
-                suit: Suit::Club,
-            },
-            Card {
-                rank: Rank::Seven,
-                suit: Suit::Club,
-            },
-            Card {
-                rank: Rank::Three,
-                suit: Suit::Club,
-            },
+            Card::new(Rank::Eight, Suit::Club),
+            Card::new(Rank::Five, Suit::Club),
+            Card::new(Rank::Jack, Suit::Club),
+            Card::new(Rank::Seven, Suit::Club),
+            Card::new(Rank::Three, Suit::Club),
         ];
 
         assert_eq!(
@@ -626,26 +800,11 @@ mod tests {
     #[test]
     fn score_non_ace_straight() {
         let test_cards = vec![
-            Card {
-                rank: Rank::Eight,
-                suit: Suit::Diamond,
-            },
-            Card {
-                rank: Rank::Five,
-                suit: Suit::Club,
-            },
-            Card {
-                rank: Rank::Four,
-                suit: Suit::Spade,
-            },
-            Card {
-                rank: Rank::Six,
-                suit: Suit::Heart,
-            },
-            Card {
-                rank: Rank::Seven,
-                suit: Suit::Club,
-            },
+            Card::new(Rank::Eight, Suit::Diamond),
+            Card::new(Rank::Five, Suit::Club),
+            Card::new(Rank::Four, Suit::Spade),
+            Card::new(Rank::Six, Suit::Heart),
+            Card::new(Rank::Seven, Suit::Club),
         ];
 
         assert_eq!(
@@ -657,26 +816,11 @@ mod tests {
     #[test]
     fn score_low_ace_straight() {
         let test_cards = vec![
-            Card {
-                rank: Rank::Four,
-                suit: Suit::Diamond,
-            },
-            Card {
-                rank: Rank::Three,
-                suit: Suit::Club,
-            },
-            Card {
-                rank: Rank::Ace,
-                suit: Suit::Spade,
-            },
-            Card {
-                rank: Rank::Two,
-                suit: Suit::Heart,
-            },
-            Card {
-                rank: Rank::Five,
-                suit: Suit::Club,
-            },
+            Card::new(Rank::Four, Suit::Diamond),
+            Card::new(Rank::Three, Suit::Club),
+            Card::new(Rank::Ace, Suit::Spade),
+            Card::new(Rank::Two, Suit::Heart),
+            Card::new(Rank::Five, Suit::Club),
         ];
 
         assert_eq!(
@@ -688,26 +832,11 @@ mod tests {
     #[test]
     fn score_high_ace_straight() {
         let test_cards = vec![
-            Card {
-                rank: Rank::Ten,
-                suit: Suit::Diamond,
-            },
-            Card {
-                rank: Rank::Queen,
-                suit: Suit::Club,
-            },
-            Card {
-                rank: Rank::Ace,
-                suit: Suit::Spade,
-            },
-            Card {
-                rank: Rank::King,
-                suit: Suit::Heart,
-            },
-            Card {
-                rank: Rank::Jack,
-                suit: Suit::Club,
-            },
+            Card::new(Rank::Ten, Suit::Diamond),
+            Card::new(Rank::Queen, Suit::Club),
+            Card::new(Rank::Ace, Suit::Spade),
+            Card::new(Rank::King, Suit::Heart),
+            Card::new(Rank::Jack, Suit::Club),
         ];
 
         assert_eq!(
@@ -719,26 +848,11 @@ mod tests {
     #[test]
     fn score_mid_ace_straight_false_positive() {
         let test_cards = vec![
-            Card {
-                rank: Rank::Two,
-                suit: Suit::Diamond,
-            },
-            Card {
-                rank: Rank::Ace,
-                suit: Suit::Club,
-            },
-            Card {
-                rank: Rank::Three,
-                suit: Suit::Spade,
-            },
-            Card {
-                rank: Rank::King,
-                suit: Suit::Heart,
-            },
-            Card {
-                rank: Rank::Queen,
-                suit: Suit::Club,
-            },
+            Card::new(Rank::Two, Suit::Diamond),
+            Card::new(Rank::Ace, Suit::Club),
+            Card::new(Rank::Three, Suit::Spade),
+            Card::new(Rank::King, Suit::Heart),
+            Card::new(Rank::Queen, Suit::Club),
         ];
 
         assert_eq!(
@@ -750,26 +864,11 @@ mod tests {
     #[test]
     fn score_three_of_a_kind() {
         let test_cards = vec![
-            Card {
-                rank: Rank::Eight,
-                suit: Suit::Club,
-            },
-            Card {
-                rank: Rank::Eight,
-                suit: Suit::Diamond,
-            },
-            Card {
-                rank: Rank::Eight,
-                suit: Suit::Heart,
-            },
-            Card {
-                rank: Rank::Six,
-                suit: Suit::Spade,
-            },
-            Card {
-                rank: Rank::Three,
-                suit: Suit::Diamond,
-            },
+            Card::new(Rank::Eight, Suit::Club),
+            Card::new(Rank::Eight, Suit::Diamond),
+            Card::new(Rank::Eight, Suit::Heart),
+            Card::new(Rank::Six, Suit::Spade),
+            Card::new(Rank::Three, Suit::Diamond),
         ];
 
         assert_eq!(
@@ -781,26 +880,11 @@ mod tests {
     #[test]
     fn score_two_pair() {
         let test_cards = vec![
-            Card {
-                rank: Rank::Eight,
-                suit: Suit::Club,
-            },
-            Card {
-                rank: Rank::Eight,
-                suit: Suit::Diamond,
-            },
-            Card {
-                rank: Rank::Six,
-                suit: Suit::Heart,
-            },
-            Card {
-                rank: Rank::Six,
-                suit: Suit::Spade,
-            },
-            Card {
-                rank: Rank::Three,
-                suit: Suit::Diamond,
-            },
+            Card::new(Rank::Eight, Suit::Club),
+            Card::new(Rank::Eight, Suit::Diamond),
+            Card::new(Rank::Six, Suit::Heart),
+            Card::new(Rank::Six, Suit::Spade),
+            Card::new(Rank::Three, Suit::Diamond),
         ];
 
         assert_eq!(
@@ -812,26 +896,11 @@ mod tests {
     #[test]
     fn score_pair() {
         let test_cards = vec![
-            Card {
-                rank: Rank::Eight,
-                suit: Suit::Club,
-            },
-            Card {
-                rank: Rank::Eight,
-                suit: Suit::Diamond,
-            },
-            Card {
-                rank: Rank::Seven,
-                suit: Suit::Heart,
-            },
-            Card {
-                rank: Rank::Six,
-                suit: Suit::Spade,
-            },
-            Card {
-                rank: Rank::Three,
-                suit: Suit::Diamond,
-            },
+            Card::new(Rank::Eight, Suit::Club),
+            Card::new(Rank::Eight, Suit::Diamond),
+            Card::new(Rank::Seven, Suit::Heart),
+            Card::new(Rank::Six, Suit::Spade),
+            Card::new(Rank::Three, Suit::Diamond),
         ];
 
         assert_eq!(
@@ -843,31 +912,270 @@ mod tests {
     #[test]
     fn score_high_card() {
         let test_cards = vec![
-            Card {
-                rank: Rank::Jack,
-                suit: Suit::Club,
-            },
-            Card {
-                rank: Rank::Eight,
-                suit: Suit::Diamond,
-            },
-            Card {
-                rank: Rank::Seven,
-                suit: Suit::Heart,
-            },
-            Card {
-                rank: Rank::Six,
-                suit: Suit::Spade,
-            },
-            Card {
-                rank: Rank::Three,
-                suit: Suit::Diamond,
-            },
+            Card::new(Rank::Jack, Suit::Club),
+            Card::new(Rank::Eight, Suit::Diamond),
+            Card::new(Rank::Seven, Suit::Heart),
+            Card::new(Rank::Six, Suit::Spade),
+            Card::new(Rank::Three, Suit::Diamond),
         ];
 
         assert_eq!(
             Scorer::get_scoring_hand(&test_cards).unwrap().0.unwrap(),
             ScoringHand::HighCard
         );
+    }
+
+    fn card(rank: Rank, suit: Suit) -> Card {
+        Card::new(rank, suit)
+    }
+
+    fn pair() -> [Card; 2] {
+        [card(Rank::Nine, Suit::Club), card(Rank::Nine, Suit::Heart)]
+    }
+
+    #[test]
+    fn chips_and_multiplier_grow_with_level() {
+        let level_one = Scorer::get_chips_and_multiplier(ScoringHand::Pair, NonZeroUsize::MIN)
+            .unwrap();
+        let level_three = Scorer::get_chips_and_multiplier(
+            ScoringHand::Pair,
+            NonZeroUsize::new(3).unwrap(),
+        )
+        .unwrap();
+
+        assert_eq!(level_one, (10, 2));
+        assert_eq!(level_three, (10 + 2 * 15, 2 + 2));
+    }
+
+    #[test]
+    fn hand_levels_start_at_one_and_never_drop_below() {
+        let mut levels = HandLevels::default();
+        assert_eq!(levels.get(ScoringHand::Flush).get(), 1);
+
+        levels.level_up(ScoringHand::Flush).unwrap();
+        levels.level_up(ScoringHand::Flush).unwrap();
+        assert_eq!(levels.get(ScoringHand::Flush).get(), 3);
+        assert_eq!(levels.get(ScoringHand::Pair).get(), 1);
+
+        for _ in 0..5 {
+            levels.level_down(ScoringHand::Flush);
+        }
+        assert_eq!(levels.get(ScoringHand::Flush).get(), 1);
+    }
+
+    #[test]
+    fn leveled_hands_score_higher() {
+        let mut levels = HandLevels::default();
+        let base = Scorer::score_cards(&pair(), &levels, &[], &ScoreRules::default()).unwrap();
+
+        levels.level_up(ScoringHand::Pair).unwrap();
+
+        assert_eq!(base, (10 + 9 + 9) * 2);
+        assert_eq!(
+            Scorer::score_cards(&pair(), &levels, &[], &ScoreRules::default()).unwrap(),
+            (10 + 15 + 9 + 9) * 3
+        );
+    }
+
+    #[test]
+    fn breakdown_matches_total_score() {
+        let levels = HandLevels::default();
+
+        let breakdown = Scorer::score_breakdown(&pair(), &levels, &[], &ScoreRules::default()).unwrap();
+
+        assert_eq!(breakdown.scoring_hand, ScoringHand::Pair);
+        assert_eq!(breakdown.base_chips, 10);
+        assert_eq!(breakdown.card_chips, vec![9, 9]);
+        assert_eq!(breakdown.multiplier, 2);
+        assert_eq!(breakdown.total, Scorer::score_cards(&pair(), &levels, &[], &ScoreRules::default()).unwrap());
+    }
+
+    #[test]
+    fn scoring_nothing_is_an_error() {
+        assert!(Scorer::score_cards(&[], &HandLevels::default(), &[], &ScoreRules::default()).is_err());
+    }
+
+    #[test]
+    fn royal_flush_shares_the_straight_flush_level() {
+        let mut levels = HandLevels::default();
+
+        levels.level_up(ScoringHand::StraightFlush).unwrap();
+
+        assert_eq!(levels.get(ScoringHand::RoyalFlush).get(), 2);
+    }
+
+    #[test]
+    fn jokers_add_to_chips_and_multiplier() {
+        let levels = HandLevels::default();
+
+        let breakdown =
+            Scorer::score_breakdown(&pair(), &levels, &[Joker::Basic, Joker::Jolly, Joker::Sly], &ScoreRules::default())
+                .unwrap();
+
+        assert_eq!(breakdown.joker_chips, 50);
+        assert_eq!(breakdown.joker_multiplier, 4 + 8);
+        assert_eq!(
+            breakdown.joker_triggers,
+            vec![
+                JokerTrigger { index: 0, chips: 0, multiplier: 4, x_mult: 1 },
+                JokerTrigger { index: 1, chips: 0, multiplier: 8, x_mult: 1 },
+                JokerTrigger { index: 2, chips: 50, multiplier: 0, x_mult: 1 },
+            ]
+        );
+        assert_eq!(breakdown.total, (10 + 9 + 9 + 50) * (2 + 12));
+    }
+
+    #[test]
+    fn jokers_only_trigger_for_matching_hands() {
+        let levels = HandLevels::default();
+        let high_card = [card(Rank::Two, Suit::Club), card(Rank::Nine, Suit::Heart)];
+
+        let breakdown =
+            Scorer::score_breakdown(&high_card, &levels, &[Joker::Jolly, Joker::Crafty], &ScoreRules::default()).unwrap();
+
+        assert_eq!((breakdown.joker_chips, breakdown.joker_multiplier), (0, 0));
+        assert!(breakdown.joker_triggers.is_empty());
+    }
+
+    #[test]
+    fn hands_contain_smaller_hands() {
+        let full_house = [
+            card(Rank::Nine, Suit::Club),
+            card(Rank::Nine, Suit::Heart),
+            card(Rank::Nine, Suit::Spade),
+            card(Rank::Four, Suit::Heart),
+            card(Rank::Four, Suit::Club),
+        ];
+
+        let breakdown = Scorer::score_breakdown(
+            &full_house,
+            &HandLevels::default(),
+            &[Joker::Jolly, Joker::Zany, Joker::Mad],
+            &ScoreRules::default(),
+        )
+        .unwrap();
+
+        assert_eq!(breakdown.scoring_hand, ScoringHand::FullHouse);
+        assert_eq!(breakdown.joker_multiplier, 8 + 12 + 10);
+    }
+
+    fn score(cards: &[Card], jokers: &[Joker], rules: &ScoreRules) -> ScoreBreakdown {
+        Scorer::score_breakdown(cards, &HandLevels::default(), jokers, rules).unwrap()
+    }
+
+    #[test]
+    fn multiplying_jokers_apply_after_the_ones_before_them() {
+        // Pair: 10 chips x 2, plus two nines (18 chips).
+        let nines = [card(Rank::Nine, Suit::Club), card(Rank::Nine, Suit::Heart)];
+        let rules = ScoreRules::default();
+
+        let plain = score(&nines, &[], &rules);
+        assert_eq!(plain.total, 28 * 2);
+
+        // Adding first: (2 + 4) * 2. Multiplying first: 2 * 2 + 4.
+        let add_then_multiply = score(&nines, &[Joker::Basic, Joker::Duo], &rules);
+        let multiply_then_add = score(&nines, &[Joker::Duo, Joker::Basic], &rules);
+        assert_eq!(add_then_multiply.total, 28 * 12);
+        assert_eq!(multiply_then_add.total, 28 * 8);
+        assert_eq!(add_then_multiply.joker_triggers[1].x_mult, 2);
+    }
+
+    #[test]
+    fn card_jokers_count_scored_cards() {
+        let hearts = [card(Rank::King, Suit::Heart), card(Rank::King, Suit::Heart)];
+        let rules = ScoreRules::default();
+
+        let lusty = score(&hearts, &[Joker::Lusty, Joker::Greedy], &rules);
+
+        // Two scored hearts: +6 Mult. No diamonds, so Greedy stays silent.
+        assert_eq!(lusty.joker_triggers.len(), 1);
+        assert_eq!(lusty.joker_multiplier, 6);
+        let scary = score(&hearts, &[Joker::ScaryFace], &rules);
+        assert_eq!(scary.joker_chips, 60);
+    }
+
+    #[test]
+    fn enhanced_cards_add_chips_and_multiplier_when_scored() {
+        let mut bonus = card(Rank::Nine, Suit::Club);
+        bonus.enhancement = Some(Enhancement::Bonus);
+        let mut mult = card(Rank::Nine, Suit::Heart);
+        mult.enhancement = Some(Enhancement::Mult);
+
+        let breakdown = score(&[bonus, mult], &[], &ScoreRules::default());
+
+        assert_eq!(breakdown.card_chips, vec![39, 9]);
+        assert_eq!(breakdown.multiplier, 2 + 4);
+        assert_eq!(breakdown.total, (10 + 39 + 9) * 6);
+    }
+
+    #[test]
+    fn debuffed_cards_score_nothing_and_trigger_nothing() {
+        let hearts = [card(Rank::Nine, Suit::Heart), card(Rank::Nine, Suit::Heart)];
+        let rules = ScoreRules::for_blind(Blind::Boss(Bosses::Head), &[]);
+
+        let breakdown = score(&hearts, &[Joker::Lusty], &rules);
+
+        assert_eq!(breakdown.card_chips, vec![0, 0]);
+        assert!(breakdown.joker_triggers.is_empty());
+        assert_eq!(breakdown.total, 10 * 2);
+    }
+
+    #[test]
+    fn each_debuffing_boss_hits_what_it_says() {
+        let king = card(Rank::King, Suit::Spade);
+        let five = card(Rank::Five, Suit::Club);
+        let rules = |boss| ScoreRules::for_blind(Blind::Boss(boss), &[five]);
+
+        assert!(rules(Bosses::Goad).is_debuffed(&king));
+        assert!(!rules(Bosses::Goad).is_debuffed(&five));
+        assert!(rules(Bosses::Club).is_debuffed(&five));
+        assert!(rules(Bosses::Plant).is_debuffed(&king));
+        assert!(!rules(Bosses::Plant).is_debuffed(&five));
+        assert!(rules(Bosses::Pillar).is_debuffed(&five), "played earlier");
+        assert!(!rules(Bosses::Pillar).is_debuffed(&king));
+        assert!(!rules(Bosses::Hook).is_debuffed(&king));
+        assert!(!ScoreRules::for_blind(Blind::Big, &[five]).is_debuffed(&five));
+    }
+
+    #[test]
+    fn flint_halves_the_base_of_the_hand() {
+        let nines = [card(Rank::Nine, Suit::Club), card(Rank::Nine, Suit::Heart)];
+        let rules = ScoreRules::for_blind(Blind::Boss(Bosses::Flint), &[]);
+
+        let breakdown = score(&nines, &[], &rules);
+
+        assert_eq!(breakdown.base_chips, 5);
+        assert_eq!(breakdown.multiplier, 1);
+        assert_eq!(breakdown.total, (5 + 18) * 1);
+    }
+
+    #[test]
+    fn a_red_seal_scores_the_card_twice_and_a_gold_seal_pays() {
+        let mut red = card(Rank::Nine, Suit::Club);
+        red.seal = Some(Seal::Red);
+        red.enhancement = Some(Enhancement::Mult);
+        let mut gold = card(Rank::Nine, Suit::Heart);
+        gold.seal = Some(Seal::Gold);
+
+        let breakdown = score(&[red, gold], &[], &ScoreRules::default());
+
+        assert_eq!(breakdown.card_chips, vec![9, 9, 9]);
+        assert_eq!(breakdown.multiplier, 2 + 4 + 4, "the mult card triggers twice");
+        assert_eq!(breakdown.money, 3);
+        assert_eq!(breakdown.total, (10 + 27) * 10);
+    }
+
+    #[test]
+    fn debuffed_cards_ignore_their_seals() {
+        let mut gold = card(Rank::Nine, Suit::Heart);
+        gold.seal = Some(Seal::Gold);
+        let mut red = card(Rank::Nine, Suit::Heart);
+        red.seal = Some(Seal::Red);
+        let rules = ScoreRules::for_blind(Blind::Boss(Bosses::Head), &[]);
+
+        let breakdown = score(&[gold, red], &[], &rules);
+
+        assert_eq!(breakdown.money, 0);
+        assert_eq!(breakdown.card_chips, vec![0, 0]);
     }
 }

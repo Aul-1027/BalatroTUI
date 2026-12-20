@@ -173,47 +173,75 @@ impl Suit {
 )]
 pub enum Rank {
     /// Ace rank (A)
-    #[strum(serialize = "A", serialize = "1", props(score = "10", display = "A"))]
+    #[strum(serialize = "A", serialize = "1", props(score = 10, display = "A"))]
     Ace = 0,
     /// Two rank (2)
-    #[strum(serialize = "2", props(score = "2"))]
+    #[strum(serialize = "2", props(score = 2))]
     Two,
     /// Three rank (3)
-    #[strum(serialize = "3", props(score = "3"))]
+    #[strum(serialize = "3", props(score = 3))]
     Three,
     /// Four rank (4)
-    #[strum(serialize = "4", props(score = "4"))]
+    #[strum(serialize = "4", props(score = 4))]
     Four,
     /// Five rank (5)
-    #[strum(serialize = "5", props(score = "5"))]
+    #[strum(serialize = "5", props(score = 5))]
     Five,
     /// Six rank (6)
-    #[strum(serialize = "6", props(score = "6"))]
+    #[strum(serialize = "6", props(score = 6))]
     Six,
     /// Seven rank (7)
-    #[strum(serialize = "7", props(score = "7"))]
+    #[strum(serialize = "7", props(score = 7))]
     Seven,
     /// Eight rank (8)
-    #[strum(serialize = "8", props(score = "8"))]
+    #[strum(serialize = "8", props(score = 8))]
     Eight,
     /// Nine rank (9)
-    #[strum(serialize = "9", props(score = "9"))]
+    #[strum(serialize = "9", props(score = 9))]
     Nine,
     /// Ten rank (10)
-    #[strum(serialize = "10", props(score = "10"))]
+    #[strum(serialize = "10", props(score = 10))]
     Ten,
     /// Jack rank (11)
-    #[strum(serialize = "J", serialize = "11", props(score = "10", display = "J"))]
+    #[strum(serialize = "J", serialize = "11", props(score = 10, display = "J"))]
     Jack,
     /// Queen rank (12)
-    #[strum(serialize = "Q", serialize = "12", props(score = "10", display = "Q"))]
+    #[strum(serialize = "Q", serialize = "12", props(score = 10, display = "Q"))]
     Queen,
     /// King rank (13)
-    #[strum(serialize = "K", serialize = "13", props(score = "10", display = "K"))]
+    #[strum(serialize = "K", serialize = "13", props(score = 10, display = "K"))]
     King,
 }
 
 impl Rank {
+    /// Whether the rank is a face rank (jack, queen or king).
+    #[must_use = "Result must be used."]
+    #[inline]
+    pub const fn is_face(&self) -> bool {
+        matches!(self, Self::Jack | Self::Queen | Self::King)
+    }
+
+    /// The rank one above this one. Kings wrap around to aces, and aces to
+    /// twos.
+    #[must_use = "Next rank must be used."]
+    pub const fn next(&self) -> Self {
+        match self {
+            Self::Ace => Self::Two,
+            Self::Two => Self::Three,
+            Self::Three => Self::Four,
+            Self::Four => Self::Five,
+            Self::Five => Self::Six,
+            Self::Six => Self::Seven,
+            Self::Seven => Self::Eight,
+            Self::Eight => Self::Nine,
+            Self::Nine => Self::Ten,
+            Self::Ten => Self::Jack,
+            Self::Jack => Self::Queen,
+            Self::Queen => Self::King,
+            Self::King => Self::Ace,
+        }
+    }
+
     /// Returns score for given rank to be used in card scoring.
     #[inline]
     pub fn get_score(&self) -> Result<usize, StrumError> {
@@ -266,30 +294,12 @@ impl Ord for Rank {
 /// ```
 /// # use std::str::FromStr;
 /// # use balatro_tui_core::card::{Card, Rank, Suit};
-/// assert_eq!(Card::from_str("J♣").unwrap(), Card {
-///     rank: Rank::Jack,
-///     suit: Suit::Club,
-/// });
-/// assert_eq!(Card::from_str("10♥").unwrap(), Card {
-///     rank: Rank::Ten,
-///     suit: Suit::Heart,
-/// });
-/// assert_eq!(Card::from_str("12♣").unwrap(), Card {
-///     rank: Rank::Queen,
-///     suit: Suit::Club,
-/// });
-/// assert_eq!(Card::from_str("5H").unwrap(), Card {
-///     rank: Rank::Five,
-///     suit: Suit::Heart,
-/// });
-/// assert_eq!(Card::from_str("7S").unwrap(), Card {
-///     rank: Rank::Seven,
-///     suit: Suit::Spade,
-/// });
-/// assert_eq!(Card::from_str("11D").unwrap(), Card {
-///     rank: Rank::Jack,
-///     suit: Suit::Diamond,
-/// });
+/// assert_eq!(Card::from_str("J♣").unwrap(), Card::new(Rank::Jack, Suit::Club));
+/// assert_eq!(Card::from_str("10♥").unwrap(), Card::new(Rank::Ten, Suit::Heart));
+/// assert_eq!(Card::from_str("12♣").unwrap(), Card::new(Rank::Queen, Suit::Club));
+/// assert_eq!(Card::from_str("5H").unwrap(), Card::new(Rank::Five, Suit::Heart));
+/// assert_eq!(Card::from_str("7S").unwrap(), Card::new(Rank::Seven, Suit::Spade));
+/// assert_eq!(Card::from_str("11D").unwrap(), Card::new(Rank::Jack, Suit::Diamond));
 /// ```
 #[derive(Clone, Copy, Debug, Ord, PartialOrd, PartialEq, Eq, Hash)]
 pub struct Card {
@@ -297,6 +307,119 @@ pub struct Card {
     pub rank: Rank,
     /// Suit of the card
     pub suit: Suit,
+    /// Permanent enhancement of the card, if any.
+    pub enhancement: Option<Enhancement>,
+    /// Seal of the card, if any.
+    pub seal: Option<Seal>,
+    /// Whether the card is currently face down, so its value is hidden from
+    /// the player. Cards are turned face up when played or discarded.
+    pub face_down: bool,
+}
+
+/// A seal is a permanent mark on a [`Card`] that has an effect of its own,
+/// next to the card's [`Enhancement`].
+#[derive(Clone, Copy, Debug, Ord, PartialOrd, PartialEq, Eq, Hash)]
+pub enum Seal {
+    /// Pays [`Seal::GOLD_PAYOUT`] when the card is scored.
+    Gold,
+    /// The card is scored a second time.
+    Red,
+    /// Creates the planet of the last hand played, if the card is held in hand
+    /// at the end of the round.
+    Blue,
+    /// Creates a random tarot card when the card is discarded.
+    Purple,
+}
+
+impl Seal {
+    /// Money paid when a card with a gold seal is scored.
+    pub const GOLD_PAYOUT: usize = 3;
+
+    /// Display name of the seal.
+    #[must_use = "Name must be used."]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::Gold => "Gold Seal",
+            Self::Red => "Red Seal",
+            Self::Blue => "Blue Seal",
+            Self::Purple => "Purple Seal",
+        }
+    }
+
+    /// What the seal does.
+    #[must_use = "Description must be used."]
+    pub const fn description(&self) -> &'static str {
+        match self {
+            Self::Gold => "$3 when this card is scored",
+            Self::Red => "Scores this card a second time",
+            Self::Blue => "Planet card of your last hand if held at the end of the round",
+            Self::Purple => "Creates a Tarot card when discarded",
+        }
+    }
+}
+
+/// Permanent modifiers that a [`Card`] can carry.
+#[derive(Clone, Copy, Debug, Ord, PartialOrd, PartialEq, Eq, Hash)]
+pub enum Enhancement {
+    /// A gold card pays [`Enhancement::GOLD_PAYOUT`] if it is still held in
+    /// hand at the end of a round.
+    Gold,
+    /// A bonus card gives [`Enhancement::BONUS_CHIPS`] extra chips when scored.
+    Bonus,
+    /// A mult card gives [`Enhancement::MULT_BONUS`] extra multiplier when
+    /// scored.
+    Mult,
+}
+
+impl Enhancement {
+    /// Money paid for each gold card held in hand at the end of a round.
+    pub const GOLD_PAYOUT: usize = 3;
+    /// Chips added when a bonus card is scored.
+    pub const BONUS_CHIPS: usize = 30;
+    /// Multiplier added when a mult card is scored.
+    pub const MULT_BONUS: usize = 4;
+
+    /// What the enhancement does.
+    #[must_use = "Description must be used."]
+    pub const fn description(&self) -> &'static str {
+        match self {
+            Self::Gold => "$3 if held in hand at the end of the round",
+            Self::Bonus => "+30 Chips when scored",
+            Self::Mult => "+4 Mult when scored",
+        }
+    }
+
+    /// Display name of the enhancement.
+    #[must_use = "Name must be used."]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::Gold => "Gold Card",
+            Self::Bonus => "Bonus Card",
+            Self::Mult => "Mult Card",
+        }
+    }
+}
+
+impl Card {
+    /// Creates a plain card without any enhancement.
+    #[must_use = "Created card must be used."]
+    #[inline]
+    pub const fn new(rank: Rank, suit: Suit) -> Self {
+        Self {
+            rank,
+            suit,
+            enhancement: None,
+            seal: None,
+            face_down: false,
+        }
+    }
+
+    /// Whether the card is a face card (jack, queen or king).
+    #[must_use = "Result must be used."]
+    #[inline]
+    pub const fn is_face(&self) -> bool {
+        self.rank.is_face()
+    }
 }
 
 impl Display for Card {
@@ -314,10 +437,10 @@ impl FromStr for Card {
         let suit_str = chars
             .pop()
             .ok_or_else(|| StrumError::SuitUnpackError(s.to_owned()))?;
-        Ok(Self {
-            rank: Rank::from_str(&chars.join(""))?,
-            suit: Suit::from_str(suit_str)?,
-        })
+        Ok(Self::new(
+            Rank::from_str(&chars.join(""))?,
+            Suit::from_str(suit_str)?,
+        ))
     }
 }
 
@@ -511,58 +634,19 @@ mod tests {
         .map(|card| Card::from_str(card).unwrap());
 
         let expected_cards = [
-            Card {
-                rank: Rank::Ace,
-                suit: Suit::Club,
-            },
-            Card {
-                rank: Rank::Two,
-                suit: Suit::Diamond,
-            },
-            Card {
-                rank: Rank::Three,
-                suit: Suit::Heart,
-            },
-            Card {
-                rank: Rank::Four,
-                suit: Suit::Spade,
-            },
-            Card {
-                rank: Rank::Five,
-                suit: Suit::Club,
-            },
-            Card {
-                rank: Rank::Six,
-                suit: Suit::Diamond,
-            },
-            Card {
-                rank: Rank::Seven,
-                suit: Suit::Heart,
-            },
-            Card {
-                rank: Rank::Eight,
-                suit: Suit::Spade,
-            },
-            Card {
-                rank: Rank::Nine,
-                suit: Suit::Club,
-            },
-            Card {
-                rank: Rank::Ten,
-                suit: Suit::Diamond,
-            },
-            Card {
-                rank: Rank::Jack,
-                suit: Suit::Heart,
-            },
-            Card {
-                rank: Rank::Queen,
-                suit: Suit::Spade,
-            },
-            Card {
-                rank: Rank::King,
-                suit: Suit::Club,
-            },
+            Card::new(Rank::Ace, Suit::Club),
+            Card::new(Rank::Two, Suit::Diamond),
+            Card::new(Rank::Three, Suit::Heart),
+            Card::new(Rank::Four, Suit::Spade),
+            Card::new(Rank::Five, Suit::Club),
+            Card::new(Rank::Six, Suit::Diamond),
+            Card::new(Rank::Seven, Suit::Heart),
+            Card::new(Rank::Eight, Suit::Spade),
+            Card::new(Rank::Nine, Suit::Club),
+            Card::new(Rank::Ten, Suit::Diamond),
+            Card::new(Rank::Jack, Suit::Heart),
+            Card::new(Rank::Queen, Suit::Spade),
+            Card::new(Rank::King, Suit::Club),
         ];
 
         assert_eq!(parsed_cards, expected_cards);
@@ -576,58 +660,19 @@ mod tests {
         .map(|card| Card::from_str(card).unwrap());
 
         let expected_cards = [
-            Card {
-                rank: Rank::Ace,
-                suit: Suit::Club,
-            },
-            Card {
-                rank: Rank::Two,
-                suit: Suit::Diamond,
-            },
-            Card {
-                rank: Rank::Three,
-                suit: Suit::Heart,
-            },
-            Card {
-                rank: Rank::Four,
-                suit: Suit::Spade,
-            },
-            Card {
-                rank: Rank::Five,
-                suit: Suit::Club,
-            },
-            Card {
-                rank: Rank::Six,
-                suit: Suit::Diamond,
-            },
-            Card {
-                rank: Rank::Seven,
-                suit: Suit::Heart,
-            },
-            Card {
-                rank: Rank::Eight,
-                suit: Suit::Spade,
-            },
-            Card {
-                rank: Rank::Nine,
-                suit: Suit::Club,
-            },
-            Card {
-                rank: Rank::Ten,
-                suit: Suit::Diamond,
-            },
-            Card {
-                rank: Rank::Jack,
-                suit: Suit::Heart,
-            },
-            Card {
-                rank: Rank::Queen,
-                suit: Suit::Spade,
-            },
-            Card {
-                rank: Rank::King,
-                suit: Suit::Club,
-            },
+            Card::new(Rank::Ace, Suit::Club),
+            Card::new(Rank::Two, Suit::Diamond),
+            Card::new(Rank::Three, Suit::Heart),
+            Card::new(Rank::Four, Suit::Spade),
+            Card::new(Rank::Five, Suit::Club),
+            Card::new(Rank::Six, Suit::Diamond),
+            Card::new(Rank::Seven, Suit::Heart),
+            Card::new(Rank::Eight, Suit::Spade),
+            Card::new(Rank::Nine, Suit::Club),
+            Card::new(Rank::Ten, Suit::Diamond),
+            Card::new(Rank::Jack, Suit::Heart),
+            Card::new(Rank::Queen, Suit::Spade),
+            Card::new(Rank::King, Suit::Club),
         ];
 
         assert_eq!(parsed_cards, expected_cards);
@@ -638,22 +683,10 @@ mod tests {
         let parsed_cards = ["AC", "JD", "QH", "KS"].map(|card| Card::from_str(card).unwrap());
 
         let expected_cards = [
-            Card {
-                rank: Rank::Ace,
-                suit: Suit::Club,
-            },
-            Card {
-                rank: Rank::Jack,
-                suit: Suit::Diamond,
-            },
-            Card {
-                rank: Rank::Queen,
-                suit: Suit::Heart,
-            },
-            Card {
-                rank: Rank::King,
-                suit: Suit::Spade,
-            },
+            Card::new(Rank::Ace, Suit::Club),
+            Card::new(Rank::Jack, Suit::Diamond),
+            Card::new(Rank::Queen, Suit::Heart),
+            Card::new(Rank::King, Suit::Spade),
         ];
 
         assert_eq!(parsed_cards, expected_cards);
@@ -664,22 +697,10 @@ mod tests {
         let parsed_cards = ["A♣", "J♦", "Q♥", "K♠"].map(|card| Card::from_str(card).unwrap());
 
         let expected_cards = [
-            Card {
-                rank: Rank::Ace,
-                suit: Suit::Club,
-            },
-            Card {
-                rank: Rank::Jack,
-                suit: Suit::Diamond,
-            },
-            Card {
-                rank: Rank::Queen,
-                suit: Suit::Heart,
-            },
-            Card {
-                rank: Rank::King,
-                suit: Suit::Spade,
-            },
+            Card::new(Rank::Ace, Suit::Club),
+            Card::new(Rank::Jack, Suit::Diamond),
+            Card::new(Rank::Queen, Suit::Heart),
+            Card::new(Rank::King, Suit::Spade),
         ];
 
         assert_eq!(parsed_cards, expected_cards);
@@ -695,5 +716,14 @@ mod tests {
         unsorted_ranks.reverse();
 
         assert_eq!(unsorted_ranks, sorted_ranks);
+    }
+
+    #[test]
+    fn ranks_step_up_and_wrap() {
+        assert_eq!(Rank::Two.next(), Rank::Three);
+        assert_eq!(Rank::King.next(), Rank::Ace);
+        assert_eq!(Rank::Ace.next(), Rank::Two);
+        assert!(Rank::Queen.is_face());
+        assert!(!Rank::Ten.is_face());
     }
 }

@@ -22,15 +22,22 @@ workspace = true
 # missing_errors_doc = "allow"
 # pub_use = "allow"
 
+[features]
+default = ["multithreading"]
+# Share widget state with `Arc<RwLock<_>>`; uses `Rc<RefCell<_>>` otherwise.
+multithreading = ["balatro_tui_core/multithreading"]
+
 [lib]
 doctest = true
 test = true
 
 [dependencies]
-balatro_tui_core = { path = "../balatro_tui_core", version = "0.1.1" }
+balatro_tui_core = { path = "../balatro_tui_core", version = "0.1.1", default-features = false }
 bit-set = "0.8.0"
+image = { version = "0.25.1", default-features = false }
 itertools = "0.13.0"
 ratatui = "0.28.1"
+ratatui-image = { version = "2.0.1", default-features = false }
 thiserror = "1.0.64"
 tui-big-text = "0.6.0"
 

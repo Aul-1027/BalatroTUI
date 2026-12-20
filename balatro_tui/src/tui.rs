@@ -22,7 +22,7 @@ use tracing::error;
 #[derive(Debug)]
 pub struct Tui {
     /// Crossterm backend terminal instance.
-    pub(self) terminal: Terminal<Backend<Stderr>>,
+    terminal: Terminal<Backend<Stderr>>,
 }
 
 impl Tui {
@@ -109,6 +109,53 @@ impl Drop for Tui {
     }
 }
 
+/// Whether the user asked for backtraces on panic (`RUST_BACKTRACE=1`).
+fn backtrace_enabled() -> bool {
+    std::env::var("RUST_BACKTRACE").is_ok_and(|value| value == "1")
+}
+
+/// Percent-encodes a string for use in a URL query value.
+fn percent_encode(input: &str) -> String {
+    use std::fmt::Write as _;
+
+    input.bytes().fold(String::new(), |mut out, byte| {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            let _ = write!(out, "%{byte:02X}");
+        }
+        out
+    })
+}
+
+/// Builds a prefilled GitHub issue URL describing the panic.
+fn issue_template_url(panic_info: &std::panic::PanicHookInfo<'_>) -> String {
+    let location = panic_info
+        .location()
+        .map_or_else(|| "unknown".to_owned(), ToString::to_string);
+    let payload = panic_info.payload();
+    let message = payload
+        .downcast_ref::<&str>()
+        .map(|msg| (*msg).to_owned())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "unknown panic payload".to_owned());
+    let body = format!(
+        "**Version**: {}\n**OS**: {} ({})\n**Location**: {}\n**Message**: {}\n\n\
+         **Steps to reproduce**:\n1. \n",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        location,
+        message,
+    );
+    format!(
+        "{}/issues/new?title={}&body={}",
+        env!("CARGO_PKG_REPOSITORY").trim_end_matches('/'),
+        percent_encode(&format!("Panic: {message}")),
+        percent_encode(&body),
+    )
+}
+
 /// Installs custom panic hook to work with `color_eyre`, `human_panic` and
 /// `better_panic`.
 fn init_panic_hook() -> Result<()> {
@@ -131,6 +178,8 @@ fn init_panic_hook() -> Result<()> {
         }
 
         let msg = format!("{}", panic_hook.panic_report(panic_info));
+        let issue_url = issue_template_url(panic_info);
+        let msg = format!("{msg}\nReport this panic with a prefilled issue:\n{issue_url}\n");
 
         #[cfg(not(debug_assertions))]
         {
@@ -149,9 +198,10 @@ fn init_panic_hook() -> Result<()> {
         error!("Error: {}", strip_ansi_escapes::strip_str(msg));
 
         #[cfg(debug_assertions)]
-        {
+        if backtrace_enabled() {
             use better_panic::{Settings, Verbosity};
-            // Better Panic stacktrace that is only enabled when debugging.
+            // Better Panic stacktrace that is only enabled when debugging and
+            // `RUST_BACKTRACE=1` is set.
             Settings::auto()
                 .most_recent_first(false)
                 .lineno_suffix(true)

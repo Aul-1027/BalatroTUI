@@ -7,10 +7,10 @@ use crate::error::StrumError;
 
 /// Helper extension for strum crate.
 ///
-/// Getting string property returns an option and int property is not yet
-/// stabilized. [`EnumPropertyExt`] trait provides additional wrappers over
-/// [`EnumProperty`] trait to convert bad calls into internal [`StrumError`]
-/// instead.
+/// Getting a property returns an option. [`EnumPropertyExt`] trait provides
+/// additional wrappers over [`EnumProperty::get_str()`] and
+/// [`EnumProperty::get_int()`] to convert bad calls into internal
+/// [`StrumError`] instead.
 pub trait EnumPropertyExt {
     /// Gets an `&str` property from an enum with [`EnumProperty`] definition,
     /// by name, if it exists. Returns [`StrumError`] otherwise.
@@ -35,6 +35,13 @@ where
 
     #[inline]
     fn get_int_property(&self, property: &str) -> Result<usize, StrumError> {
-        Ok(str::parse::<usize>(self.get_property(property)?)?)
+        let value = self
+            .get_int(property)
+            .ok_or_else(|| StrumError::PropertyNotFound {
+                property: property.to_owned(),
+                variant: self.to_string(),
+            })?;
+
+        Ok(usize::try_from(value)?)
     }
 }

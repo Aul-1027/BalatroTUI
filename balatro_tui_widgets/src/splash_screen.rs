@@ -14,6 +14,8 @@ use crate::TextBoxWidget;
 
 const FULL_PIXEL_WIDTH: usize = 8;
 const QUADRANT_PIXEL_WIDTH: usize = 4;
+/// Spaces between a stat's name and its value.
+const STAT_GAP: usize = 4;
 
 /// [`Widget`] to display end splash screen.
 ///
@@ -77,9 +79,23 @@ impl<'widget> StatefulWidget for SplashScreenWidget<'widget> {
         // Prepare variables
         let splash_line = self.splash.bold().into_centered_line();
         let message_line = self.message.italic().into_centered_line();
+        // Tabs are not drawn by the terminal (it only moves the cursor), which
+        // leaves stale cells behind. Align with spaces instead.
+        let key_width = state
+            .iter()
+            .map(|&(key, _)| key.chars().count())
+            .max()
+            .unwrap_or(0);
         let stat_lines = state
             .iter()
-            .map(|&(key, value)| vec![key.bold(), "\t\t".into(), value.yellow()].into())
+            .map(|&(key, value)| {
+                let padding = " ".repeat(
+                    key_width
+                        .saturating_sub(key.chars().count())
+                        .saturating_add(STAT_GAP),
+                );
+                vec![key.bold(), padding.into(), value.yellow()].into()
+            })
             .collect::<Vec<Line<'_>>>();
         let render_big = (area.width as usize)
             > max(
@@ -145,5 +161,43 @@ impl<'widget> StatefulWidget for SplashScreenWidget<'widget> {
         TextBoxWidget::bordered(stat_lines)
             .padding(4)
             .render(details_area, buf);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn render(stats: Vec<(&str, &str)>) -> String {
+        let area = Rect::new(0, 0, 100, 30);
+        let mut buffer = Buffer::empty(area);
+        // Stale content that the splash must paint over.
+        buffer.set_string(40, 22, "STALE-STALE-STALE", ratatui::style::Style::new());
+
+        SplashScreenWidget::new()
+            .splash("Title")
+            .message("Message")
+            .render(area, &mut buffer, &mut stats.clone());
+
+        buffer
+            .content()
+            .chunks(usize::from(area.width))
+            .map(|row| row.iter().map(ratatui::buffer::Cell::symbol).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn stats_are_aligned_with_spaces_not_tabs() {
+        let screen = render(vec![("Next blind", "Big Blind"), ("Ante", "1")]);
+
+        assert!(!screen.contains('\t'));
+        assert!(screen.contains("Next blind    Big Blind"));
+        assert!(screen.contains("Ante          1"));
+    }
+
+    #[test]
+    fn splash_covers_what_was_drawn_before() {
+        assert!(!render(vec![("Money", "9")]).contains("STALE"));
     }
 }

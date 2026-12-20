@@ -7,10 +7,10 @@ use ratatui::{
     widgets::{StatefulWidget, Widget},
 };
 
-use super::text_box::TextBoxWidget;
+use super::{text_box::TextBoxWidget, utility::unit_widget};
 
 /// Content height for [`RunStatsWidget`].
-const RUN_STATS_CONTENT_HEIGHT: u16 = 15;
+pub const RUN_STATS_CONTENT_HEIGHT: u16 = 9;
 
 /// Render state for [`RunStatsWidget`].
 #[derive(Clone, Copy, Debug)]
@@ -27,6 +27,7 @@ pub struct RunStatsWidgetState {
     pub round: NonZeroUsize,
 }
 
+unit_widget! {
 /// [`Widget`] to show stats for a run.
 ///
 /// Widget construction uses builder pattern which can be started using the
@@ -48,16 +49,7 @@ pub struct RunStatsWidgetState {
 ///
 /// RunStatsWidget::new().render(area, &mut buffer, &mut state);
 /// ```
-#[derive(Clone, Copy, Debug, Default)]
-pub struct RunStatsWidget;
-
-impl RunStatsWidget {
-    /// Create new instance of [`RunStatsWidget`]
-    #[must_use = "Created run stats widget instance must be used."]
-    #[inline]
-    pub const fn new() -> Self {
-        Self {}
-    }
+    RunStatsWidget
 }
 
 impl StatefulWidget for RunStatsWidget {
