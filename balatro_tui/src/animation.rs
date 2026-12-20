@@ -8,7 +8,7 @@ use std::num::NonZeroUsize;
 use balatro_tui_core::scorer::{JokerTrigger, ScoreBreakdown};
 
 /// Number of ticks each joker that fires is shown for.
-const JOKER_FRAMES: usize = 2;
+const JOKER_FRAMES: usize = 5;
 /// Number of ticks the fully revealed hand is held for before the round score
 /// starts counting up.
 const HOLD_FRAMES: usize = 3;
@@ -255,15 +255,19 @@ mod tests {
         assert_eq!(animation.multiplier(), 6);
         assert_eq!(animation.chips(), 20);
         assert_eq!(animation.active_trigger(), Some(trigger(0, 0, 4)));
-        let _ = animation.tick();
-        assert_eq!(animation.active_trigger(), Some(trigger(0, 0, 4)));
+        for _ in 1..JOKER_FRAMES {
+            let _ = animation.tick();
+            assert_eq!(animation.active_trigger(), Some(trigger(0, 0, 4)));
+        }
 
         // Then the second.
         let _ = animation.tick();
         assert_eq!(animation.chips(), 50);
         assert_eq!(animation.multiplier(), 6);
         assert_eq!(animation.active_trigger(), Some(trigger(2, 30, 0)));
-        let _ = animation.tick();
+        for _ in 1..JOKER_FRAMES {
+            let _ = animation.tick();
+        }
 
         // Afterwards nothing is highlighted, but the totals stay.
         let _ = animation.tick();
@@ -301,11 +305,11 @@ mod tests {
         let mut animation = ScorerAnimation::new(&breakdown(triggers), 0);
 
         // Skip the two cards and the first joker.
-        for _ in 0..4 {
+        for _ in 0..2 + JOKER_FRAMES {
             let _ = animation.tick();
         }
         assert_eq!(animation.multiplier(), 6);
-        for _ in 0..2 {
+        for _ in 0..JOKER_FRAMES {
             let _ = animation.tick();
         }
         assert_eq!(animation.multiplier(), 18, "(2 + 4) * 3");
