@@ -5,7 +5,7 @@ use ratatui::{
     buffer::Buffer,
     layout::Rect,
     style::{Color, Style, Stylize},
-    widgets::{StatefulWidget, Widget},
+    widgets::StatefulWidget,
 };
 use ratatui_image::{Resize, StatefulImage, picker::Picker, protocol::StatefulProtocol};
 
@@ -167,7 +167,7 @@ impl StatefulWidget for BlindBadgeWidget<'_> {
             let x = area
                 .x
                 .saturating_add(area.width.saturating_sub(width) / 2);
-            buf.set_stringn(
+            _ = buf.set_stringn(
                 x,
                 row,
                 word,

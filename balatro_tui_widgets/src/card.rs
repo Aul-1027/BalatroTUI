@@ -3,7 +3,7 @@ use std::default::Default;
 use balatro_tui_core::card::{Card, Enhancement, Seal, Suit};
 use ratatui::{
     buffer::Buffer,
-    layout::{Constraint, Layout, Margin, Rect},
+    layout::{Constraint, Layout, Margin, Position, Rect},
     symbols::border::{self, Set},
     style::{Color, Modifier, Style},
     text::Line,
@@ -41,6 +41,8 @@ pub struct CardWidget {
     border_set: Set,
     /// Whether the card is debuffed by the blind and drawn dimmed.
     debuffed: bool,
+    /// Color of the border, if it should stand out.
+    highlight: Option<Color>,
 }
 
 impl CardWidget {
@@ -51,6 +53,7 @@ impl CardWidget {
         Self {
             border_set: border::ROUNDED,
             debuffed: false,
+            highlight: None,
         }
     }
 
@@ -61,6 +64,7 @@ impl CardWidget {
         Self {
             border_set,
             debuffed: false,
+            highlight: None,
         }
     }
 
@@ -70,6 +74,15 @@ impl CardWidget {
     #[inline]
     pub const fn debuffed(mut self, debuffed: bool) -> Self {
         self.debuffed = debuffed;
+        self
+    }
+
+    /// Draw the border in the given color, for example for the card under the
+    /// cursor, and return the [`CardWidget`] instance.
+    #[must_use = "Card widget builder returned instance must be used."]
+    #[inline]
+    pub const fn highlight(mut self, highlight: Option<Color>) -> Self {
+        self.highlight = highlight;
         self
     }
 
@@ -192,7 +205,7 @@ impl StatefulWidget for CardWidget {
             let back = Style::new().fg(Color::Blue);
             Block::bordered()
                 .border_set(self.border_set)
-                .border_style(back)
+                .border_style(self.highlight.map_or(back, |color| back.fg(color)))
                 .render(inner_area, buf);
             for row in 0..content_area.height {
                 let y = content_area.y.saturating_add(row);
@@ -225,6 +238,9 @@ impl StatefulWidget for CardWidget {
                 face.fg(state.enhancement.map_or(CARD_BORDER, enhancement_color)),
             )
         };
+        let border_style = self
+            .highlight
+            .map_or(border_style, |color| border_style.fg(color));
 
         // Render containers
         buf.set_style(inner_area, face);
@@ -301,9 +317,39 @@ impl StatefulWidget for CardWidget {
     }
 }
 
+/// Renders a card with its top left corner at `position` (column and row).
+///
+/// Unlike rendering into an area, the position may lie outside of the screen:
+/// the card is always drawn at its full size and everything outside of `clip`
+/// is cut off. Use this to move cards in and out of view.
+pub fn render_card_at(
+    widget: CardWidget,
+    card: &mut Card,
+    position: (i32, i32),
+    clip: Rect,
+    buf: &mut Buffer,
+) {
+    let card_area = Rect::new(0, 0, CARD_CONTENT_WIDTH, CARD_CONTENT_HEIGHT);
+    let visible = clip.intersection(buf.area);
+    let mut card_buffer = Buffer::empty(card_area);
+    widget.render(card_area, &mut card_buffer, card);
+
+    for source in card_area.positions() {
+        let (Ok(x), Ok(y)) = (
+            u16::try_from(position.0.saturating_add(i32::from(source.x))),
+            u16::try_from(position.1.saturating_add(i32::from(source.y))),
+        ) else {
+            continue;
+        };
+        if visible.contains(Position::new(x, y)) {
+            buf[(x, y)] = card_buffer[source].clone();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use balatro_tui_core::card::{Rank, Suit};
+    use balatro_tui_core::card::Rank;
 
     use super::*;
 

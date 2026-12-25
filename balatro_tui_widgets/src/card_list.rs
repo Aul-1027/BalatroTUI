@@ -3,12 +3,15 @@ use bit_set::BitSet;
 use itertools::Itertools;
 use ratatui::{
     buffer::Buffer,
-    layout::{Constraint, Layout, Offset, Rect},
+    layout::{Constraint, Layout, Rect},
+    style::Color,
     symbols::border,
-    widgets::{Clear, StatefulWidget, Widget},
+    widgets::StatefulWidget,
 };
 
-use super::{CARD_CONTENT_HEIGHT, CARD_CONTENT_WIDTH, CardWidget, utility::unit_widget};
+use super::{
+    CARD_CONTENT_HEIGHT, CARD_CONTENT_WIDTH, CardWidget, render_card_at, utility::unit_widget,
+};
 use crate::error::{ArithmeticError, WidgetError};
 
 /// Provide bidirectional circular cursor for iterators with ability to select
@@ -31,6 +34,52 @@ pub trait SelectableList {
     fn deselect(&mut self) -> Result<bool, WidgetError>;
     /// Unfocus (blur) the list. This method removes the cursor from the list.
     fn blur(&mut self);
+}
+
+/// Rows that a selected card is raised by.
+const RAISED_ROWS: u16 = 5;
+/// Frames between two cards being dealt.
+const DEAL_DELAY_FRAMES: usize = 2;
+/// Share of the remaining distance that a card moves by every frame.
+const MOTION_SPEED: f32 = 0.35;
+/// Distance at which a moving card snaps to where it is going.
+const MOTION_SNAP: f32 = 0.5;
+
+/// Where a card currently is, while it moves to where it belongs.
+#[derive(Clone, Copy, Debug)]
+struct CardMotion {
+    /// The card that is moving.
+    card: Card,
+    /// Current column, [`None`] to start at the column the card belongs to.
+    x: Option<f32>,
+    /// Current rows below (or, if negative, above) the row the card belongs to.
+    y: f32,
+    /// Frames to wait before starting to move.
+    delay: usize,
+}
+
+/// Moves `value` closer to `target`. Returns whether it moved.
+fn approach(value: &mut f32, target: f32) -> bool {
+    let distance = target - *value;
+    if distance == 0.0 {
+        return false;
+    }
+    *value = if distance.abs() <= MOTION_SNAP {
+        target
+    } else {
+        distance.mul_add(MOTION_SPEED, *value)
+    };
+
+    true
+}
+
+/// Rounds a position to the nearest cell.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "Intended: positions on a terminal are small, and the cast saturates."
+)]
+fn to_cell(value: f32) -> i32 {
+    value.round() as i32
 }
 
 /// Render state for [`CardListWidget`].
@@ -65,9 +114,132 @@ pub struct CardListWidgetState {
     hit_areas: Vec<Rect>,
     /// Rules of the blind, which decide which cards are drawn as debuffed.
     rules: ScoreRules,
+    /// Whether cards move to their place instead of jumping there.
+    animated: bool,
+    /// Positions of the cards while they move, in the order of the cards.
+    motions: Vec<CardMotion>,
+    /// Whether the next render moves every card to its place at once.
+    snap: bool,
+    /// Color of the border of the card under the cursor.
+    cursor_color: Option<Color>,
 }
 
 impl CardListWidgetState {
+    /// Update whether cards move to their place and return the
+    /// [`CardListWidgetState`] instance.
+    ///
+    /// When enabled, new cards are dealt from below and selected cards are
+    /// raised step by step. Call [`Self::advance()`] every frame to move them.
+    #[must_use = "Card list widget state builder returned instance must be used."]
+    #[inline]
+    pub const fn animated(mut self, animated: bool) -> Self {
+        self.animated = animated;
+        self
+    }
+
+    /// Sets the color of the border of the card under the cursor.
+    #[inline]
+    pub const fn set_cursor_color(&mut self, color: Option<Color>) {
+        self.cursor_color = color;
+    }
+
+    /// Deals every card again, as opposed to only the ones that are new.
+    #[inline]
+    pub fn deal_again(&mut self) {
+        self.motions.clear();
+    }
+
+    /// Moves every card to its place with the next render.
+    #[inline]
+    pub const fn settle(&mut self) {
+        self.snap = true;
+    }
+
+    /// Rows below the row of the list that a card belongs to.
+    fn resting_row(&self, index: usize) -> f32 {
+        if self.selected.contains(index) {
+            -f32::from(RAISED_ROWS)
+        } else {
+            0.0
+        }
+    }
+
+    /// Moves the cards by one frame. Returns whether any card is still on its
+    /// way, that is, whether the list needs to be drawn again.
+    pub fn advance(&mut self) -> bool {
+        let mut motions = core::mem::take(&mut self.motions);
+        let mut moving = false;
+        for (index, motion) in motions.iter_mut().enumerate() {
+            if motion.delay > 0 {
+                motion.delay = motion.delay.saturating_sub(1);
+                moving = true;
+                continue;
+            }
+            moving |= approach(&mut motion.y, self.resting_row(index));
+            if let (Some(x), Some(area)) = (motion.x.as_mut(), self.hit_areas.get(index)) {
+                moving |= approach(x, f32::from(area.x));
+            }
+        }
+        self.motions = motions;
+
+        moving
+    }
+
+    /// Matches the motions to the cards in hand: cards that were there before
+    /// keep moving from where they are, new ones are dealt from below.
+    fn track_motions(&mut self, cards: &[Card]) {
+        let unchanged = self.motions.len() == cards.len()
+            && self
+                .motions
+                .iter()
+                .zip(cards)
+                .all(|(motion, card)| motion.card == *card);
+
+        if !unchanged {
+            let mut previous = core::mem::take(&mut self.motions);
+            let mut dealt = 0_usize;
+            self.motions = cards
+                .iter()
+                .map(|card| {
+                    // A card that was turned over is still the same card.
+                    let found = previous
+                        .iter()
+                        .position(|motion| motion.card == *card)
+                        .or_else(|| {
+                            previous.iter().position(|motion| {
+                                motion.card.rank == card.rank && motion.card.suit == card.suit
+                            })
+                        });
+                    if let Some(index) = found {
+                        return CardMotion {
+                            card: *card,
+                            ..previous.remove(index)
+                        };
+                    }
+
+                    dealt = dealt.saturating_add(1);
+                    CardMotion {
+                        card: *card,
+                        x: None,
+                        y: f32::from(CARD_CONTENT_HEIGHT.saturating_add(1)),
+                        delay: dealt.saturating_mul(DEAL_DELAY_FRAMES),
+                    }
+                })
+                .collect();
+        }
+
+        if core::mem::take(&mut self.snap) || !self.animated {
+            for index in 0..self.motions.len() {
+                let y = self.resting_row(index);
+                if let Some(motion) = self.motions.get_mut(index) {
+                    motion.x = None;
+                    motion.y = y;
+                    motion.delay = 0;
+                }
+            }
+        }
+    }
+
     /// Area the card at `index` was last rendered at, including the raised
     /// position of a selected card.
     #[must_use = "Area must be used."]
@@ -153,7 +325,7 @@ impl CardListWidgetState {
         true
     }
 
-    /// Updates the [`Self::cards`] and reset selected and focussed positions.
+    /// Updates the cards and reset selected and focussed positions.
     #[inline]
     pub fn set_cards(&mut self, cards: Shared<Vec<Card>>) {
         self.cards = cards;
@@ -171,12 +343,20 @@ impl From<Shared<Vec<Card>>> for CardListWidgetState {
             selection_limit: None,
             hit_areas: vec![],
             rules: ScoreRules::default(),
+            animated: false,
+            motions: vec![],
+            snap: false,
+            cursor_color: None,
         }
     }
 }
 
 impl SelectableList for CardListWidgetState {
     fn move_next(&mut self) -> Result<(), WidgetError> {
+        if self.cards.try_read()?.is_empty() {
+            self.pos = None;
+            return Ok(());
+        }
         if let Some(pos) = self.pos {
             let last_index = self
                 .cards
@@ -200,6 +380,10 @@ impl SelectableList for CardListWidgetState {
     }
 
     fn move_prev(&mut self) -> Result<(), WidgetError> {
+        if self.cards.try_read()?.is_empty() {
+            self.pos = None;
+            return Ok(());
+        }
         if let Some(pos) = self.pos {
             self.pos = Some(
                 (if pos == 0 {
@@ -280,7 +464,8 @@ impl StatefulWidget for CardListWidget {
             clippy::unwrap_used,
             reason = "Intended: Read lock acquisition failure at this point should panic."
         )]
-        let cards = state.cards.try_read().unwrap();
+        let cards = state.cards.try_read().unwrap().clone();
+        state.track_motions(&cards);
 
         // Prepare areas. Cards share the width equally, and overlap a little
         // when there are too many to show them in full.
@@ -289,49 +474,50 @@ impl StatefulWidget for CardListWidget {
         // Render widgets, left to right: a card covers the right edge of the
         // one before it.
         state.hit_areas.clear();
-        let mut placed = vec![];
-        for (idx, (card, card_slot)) in cards.iter().copied().zip_eq(deck_areas).enumerate() {
-            // A selected card stays clickable at both its raised and lowered position.
-            let card_width = card_slot.width.min(CARD_CONTENT_WIDTH);
-            let card_height = card_slot.height.min(CARD_CONTENT_HEIGHT);
-            let lowered = Rect::new(card_slot.x, card_slot.y, card_width, card_height);
-            let selected = state.selected.contains(idx);
-            state.hit_areas.push(if selected {
-                lowered.union(Rect::new(
-                    card_slot.x,
-                    card_slot.y.saturating_sub(5),
-                    card_width,
-                    card_height,
-                ))
+        // Raised cards leave the area at the top, but cards that are being dealt
+        // must not be drawn below it.
+        let clip = Rect::new(
+            buf.area.x,
+            buf.area.y,
+            buf.area.width,
+            area.bottom().saturating_sub(buf.area.y),
+        );
+        for (idx, (mut card, card_slot)) in cards.into_iter().zip_eq(deck_areas).enumerate() {
+            // A selected card stays clickable at both its raised and lowered
+            // position. Clicks go by where a card belongs, not by where it is
+            // while moving.
+            let lowered = Rect::new(
+                card_slot.x,
+                card_slot.y,
+                card_slot.width.min(CARD_CONTENT_WIDTH),
+                card_slot.height.min(CARD_CONTENT_HEIGHT),
+            );
+            state.hit_areas.push(if state.selected.contains(idx) {
+                lowered.union(Rect {
+                    y: lowered.y.saturating_sub(RAISED_ROWS),
+                    ..lowered
+                })
             } else {
                 lowered
             });
-            placed.push((idx, card, if selected {
-                card_slot.offset(Offset { x: 0, y: -5 })
-            } else {
-                card_slot
-            }));
-        }
 
-        for (idx, mut card, card_area) in placed {
-            // Blank cells of a card must hide what lies beneath when cards
-            // overlap.
-            Clear.render(
-                Rect::new(
-                    card_area.x,
-                    card_area.y,
-                    card_area.width.min(CARD_CONTENT_WIDTH),
-                    card_area.height.min(CARD_CONTENT_HEIGHT),
-                ),
-                buf,
+            let Some(motion) = state.motions.get_mut(idx) else {
+                continue;
+            };
+            let x = *motion.x.get_or_insert_with(|| f32::from(card_slot.x));
+            let position = (
+                to_cell(x),
+                i32::from(card_slot.y).saturating_add(to_cell(motion.y)),
             );
-            CardWidget::bordered(if state.pos == Some(idx) {
+            let hovered = state.pos == Some(idx);
+            let widget = CardWidget::bordered(if hovered {
                 border::THICK
             } else {
                 border::ROUNDED
             })
-            .debuffed(state.rules.is_debuffed(&card))
-            .render(card_area, buf, &mut card);
+            .highlight(state.cursor_color.filter(|_| hovered))
+            .debuffed(state.rules.is_debuffed(&card));
+            render_card_at(widget, &mut card, position, clip, buf);
         }
     }
 }
@@ -384,7 +570,6 @@ fn card_slots(area: Rect, count: usize) -> Vec<Rect> {
 #[cfg(test)]
 mod tests {
     use balatro_tui_core::card::{Rank, Suit};
-    use ratatui::buffer::Buffer;
 
     use super::*;
 
@@ -412,6 +597,17 @@ mod tests {
 
         state.move_prev().unwrap();
         assert_eq!(state.pos(), Some(2));
+    }
+
+    #[test]
+    fn an_empty_list_has_no_cursor() {
+        let mut state = CardListWidgetState::from(cards(0));
+
+        state.move_next().unwrap();
+        assert_eq!(state.pos(), None);
+        state.move_prev().unwrap();
+        assert_eq!(state.pos(), None);
+        assert!(!state.select().unwrap());
     }
 
     #[test]
@@ -562,5 +758,64 @@ mod tests {
         for x in slots[1].x..slots[1].x + 4 {
             assert_eq!(plain[(x, 1)].symbol(), with_cursor[(x, 1)].symbol(), "column {x}");
         }
+    }
+
+    /// Rows from the top of the buffer to the first border of the list.
+    fn first_row(state: &mut CardListWidgetState) -> Option<u16> {
+        let area = Rect::new(0, 6, 60, CARD_CONTENT_HEIGHT);
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 60, 15));
+        CardListWidget::new().render(area, &mut buffer, state);
+        (0..15).find(|row| buffer[(0, *row)].symbol() != " ")
+    }
+
+    #[test]
+    fn animated_cards_are_dealt_from_below() {
+        let mut state = CardListWidgetState::from(cards(5)).animated(true);
+
+        assert_eq!(first_row(&mut state), None, "still below the screen");
+        for _ in 0..100 {
+            if !state.advance() {
+                break;
+            }
+            let _ = first_row(&mut state);
+        }
+
+        assert_eq!(first_row(&mut state), Some(6));
+        assert!(!state.advance(), "nothing moves anymore");
+    }
+
+    #[test]
+    fn animated_cards_are_raised_step_by_step() {
+        let mut state = CardListWidgetState::from(cards(5)).animated(true);
+        state.settle();
+        assert_eq!(first_row(&mut state), Some(6), "settling skips the deal");
+
+        state.move_next().unwrap();
+        let _ = state.select().unwrap();
+        assert_eq!(first_row(&mut state), Some(6));
+        assert!(state.advance());
+        let row = first_row(&mut state).unwrap();
+        assert!((2..6).contains(&row), "on its way up: {row}");
+
+        while state.advance() {}
+        assert_eq!(first_row(&mut state), Some(1));
+    }
+
+    #[test]
+    fn only_new_cards_are_dealt() {
+        let hand = Shared::new(vec![
+            Card::new(Rank::Ace, Suit::Heart),
+            Card::new(Rank::Five, Suit::Heart),
+        ]);
+        let mut state = CardListWidgetState::from(hand.clone()).animated(true);
+        state.settle();
+        let _ = first_row(&mut state);
+
+        hand.try_write().unwrap()[1] = Card::new(Rank::Two, Suit::Club);
+        let _ = first_row(&mut state);
+
+        assert_eq!(state.motions[0].delay, 0);
+        assert!(state.motions[0].y.abs() < f32::EPSILON);
+        assert!(state.motions[1].delay > 0);
     }
 }

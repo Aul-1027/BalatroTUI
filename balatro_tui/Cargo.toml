@@ -33,8 +33,8 @@ multithreading = ["balatro_tui_core/multithreading", "balatro_tui_widgets/multit
 tokio = ["dep:tokio", "dep:tokio-util", "dep:futures", "crossterm/event-stream"]
 
 [dependencies]
-balatro_tui_core = { path = "../balatro_tui_core", version = "0.1.1", default-features = false }
-balatro_tui_widgets = { path = "../balatro_tui_widgets", version = "0.1.1", default-features = false }
+balatro_tui_core = { path = "../balatro_tui_core", version = "0.1.4", default-features = false }
+balatro_tui_widgets = { path = "../balatro_tui_widgets", version = "0.1.4", default-features = false }
 better-panic = "0.3.0"
 color-eyre = "0.6.3"
 crossterm = { version = "0.28.1", default-features = false, features = ["events"] }
@@ -52,4 +52,4 @@ strum = "0.28.0"
 bit-set = "0.8.0"
 
 [dev-dependencies]
-balatro_tui_core = { path = "../balatro_tui_core", version = "0.1.1", default-features = false, features = ["test-util"] }
+balatro_tui_core = { path = "../balatro_tui_core", version = "0.1.4", default-features = false, features = ["test-util"] }

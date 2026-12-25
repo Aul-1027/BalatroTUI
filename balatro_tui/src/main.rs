@@ -4,38 +4,30 @@
 //!
 //! All rights are reserved by `LocalThunk` for the original game.
 
-use color_eyre::{
-    Result,
-    eyre::{Context, OptionExt, bail},
-};
+use color_eyre::{Result, eyre::Context};
 use game::{Game, GameOptions};
+use options::{HELP, parse_options};
 
 pub mod animation;
+pub mod effects;
 pub mod event;
 pub mod game;
 pub mod gallery;
 pub mod handler;
 pub mod iter_index_ext;
+pub mod options;
 pub mod tui;
 
-/// Parses command line arguments into [`GameOptions`].
-fn parse_options() -> Result<GameOptions> {
-    let mut options = GameOptions::default();
-    let mut args = std::env::args().skip(1);
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--seed" => {
-                options.seed = Some(args.next().ok_or_eyre("`--seed` requires a value")?);
-            }
-            "--true-shuffle" => options.true_shuffle = true,
-            "--endless" => options.endless = true,
-            "--gallery" => options.gallery = true,
-            other => {
-                bail!(
-                    "Unknown argument `{other}`. Supported: --seed <SEED>, --true-shuffle, --endless, --gallery"
-                );
-            }
-        }
+/// Reads the command line arguments. Prints the help and returns [`None`] if the
+/// user asked for it.
+#[expect(
+    clippy::print_stdout,
+    reason = "Intended: The terminal is not taken over by the game yet."
+)]
+fn read_options() -> Result<Option<GameOptions>> {
+    let options = parse_options(std::env::args().skip(1))?;
+    if options.is_none() {
+        println!("{HELP}");
     }
 
     Ok(options)
@@ -44,7 +36,10 @@ fn parse_options() -> Result<GameOptions> {
 #[cfg(feature = "tokio")]
 #[tokio::main]
 async fn main() -> Result<()> {
-    let mut game = Game::new(parse_options()?)?;
+    let Some(options) = read_options()? else {
+        return Ok(());
+    };
+    let mut game = Game::new(options)?;
     game.start()
         .await
         .wrap_err("Error encountered while running the game.")?;
@@ -54,7 +49,10 @@ async fn main() -> Result<()> {
 
 #[cfg(not(feature = "tokio"))]
 fn main() -> Result<()> {
-    let mut game = Game::new(parse_options()?)?;
+    let Some(options) = read_options()? else {
+        return Ok(());
+    };
+    let mut game = Game::new(options)?;
     game.start()
         .wrap_err("Error encountered while running the game.")?;
 

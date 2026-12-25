@@ -9,3 +9,7 @@ updates:
     directory: "/" # Location of package manifests
     schedule:
       interval: "weekly"
+  - package-ecosystem: "github-actions" # Keeps the pinned commits up to date
+    directory: "/"
+    schedule:
+      interval: "weekly"

@@ -33,16 +33,16 @@ no_individual_tags = true
 
 [workspace.lints.rust]
 warnings = { priority = -1, level = "warn" }
-deprecated-safe = { priority = -1, level = "warn" }
-future-incompatible = { priority = -1, level = "warn" }
-keyword-idents = { priority = -1, level = "warn" }
-let-underscore = { priority = -1, level = "warn" }
-nonstandard-style = { priority = -1, level = "warn" }
-refining-impl-trait = { priority = -1, level = "warn" }
-rust-2018-compatibility = { priority = -1, level = "warn" }
-rust-2018-idioms = { priority = -1, level = "warn" }
-rust-2021-compatibility = { priority = -1, level = "warn" }
-rust-2024-compatibility = { priority = -1, level = "warn" }
+deprecated_safe = { priority = -1, level = "warn" }
+future_incompatible = { priority = -1, level = "warn" }
+keyword_idents = { priority = -1, level = "warn" }
+let_underscore = { priority = -1, level = "warn" }
+nonstandard_style = { priority = -1, level = "warn" }
+refining_impl_trait = { priority = -1, level = "warn" }
+rust_2018_compatibility = { priority = -1, level = "warn" }
+rust_2018_idioms = { priority = -1, level = "warn" }
+rust_2021_compatibility = { priority = -1, level = "warn" }
+rust_2024_compatibility = { priority = -1, level = "warn" }
 unused = { priority = -1, level = "warn" }
 
 ambiguous_negative_literals = "warn"
@@ -141,7 +141,7 @@ mixed_read_write_in_expression = "warn"
 mod_module_files = "allow"
 modulo_arithmetic = "warn"
 multiple_crate_versions = "allow" # Targets are also pulled now as dependencies (https://github.com/rust-lang/cargo/issues/13519)
-multiple_inherent_impl = "warn"
+multiple_inherent_impl = "allow" # Large types are split over several modules
 multiple_unsafe_ops_per_block = "warn"
 mutex_atomic = "warn"
 needless_raw_strings = "warn"

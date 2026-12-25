@@ -40,9 +40,11 @@ cargo run --release --package balatro_tui -- [OPTIONS]
 
 | Option           | Description                                                           |
 | ---------------- | --------------------------------------------------------------------- |
-| `--seed <SEED>`  | Seed for the run. Shuffling is deterministic for a given seed.        |
+| `--seed <SEED>`  | Seed for the run. Shuffling is deterministic for a given seed. Use `--seed=<SEED>` if it starts with a dash. |
 | `--true-shuffle` | Shuffle with true randomness instead of deriving it from the seed.    |
 | `--endless`      | Keep playing past ante 8 with ever-increasing target scores.          |
+| `--gallery`      | Show every look a card can have instead of playing, to check colors.  |
+| `-h`, `--help`   | Show the options.                                                     |
 
 ### Controls
 
@@ -54,15 +56,16 @@ cargo run --release --package balatro_tui -- [OPTIONS]
 | `x`                   | Discard selected cards                           |
 | `1` / `2`             | Use the consumable in that slot (`The Devil` acts on the selected card) |
 | `i`                   | Show run info (seed, hand levels)                |
-| `q` / `Esc` / `Ctrl+C`| Quit                                             |
+| `q` / `Esc` / `Ctrl+C`| Quit (`Esc` first closes a pop up or booster pack) |
 | Mouse hover / click   | Hover to focus a card, click to (de)select it    |
 | Right click           | Play selected cards                              |
 
 In the shop: `←` / `→` pick a slot, `↑` / `↓` switch between rows (shop, packs
-and voucher, jokers, consumables), `Enter` buys / sells / uses, `r` rerolls and
-`n` moves on to the next blind. Click anything to read its full description.
+and voucher, jokers, consumables), `Enter` buys / sells / uses (selling asks for a
+second `Enter`), `r` rerolls and `n` moves on to the next blind. Click anything to read its full description.
 
-The terminal must be at least 150x40 characters.
+The terminal must be at least 150x40 characters. If it is smaller, the game
+waits until it is enlarged.
 
 ### The Shop
 
@@ -107,20 +110,22 @@ card slots in the shop (`Overstock`), 25% off everything (`Clearance Sale`),
 $2 cheaper rerolls (`Reroll Surplus`), interest up to $10 (`Seed Money`) and
 +1 consumable slot (`Crystal Ball`).
 
-When a hand is scored, every joker that applies lights up one after another
-once the cards themselves are counted, showing what it adds.
+The cards you play are laid out on the table and light up one after another as
+they score, each showing the chips and multiplier it adds. After that, every
+joker that applies lights up in the same way.
 
 ### Boss Blinds
 
 Every boss power is implemented: debuffed cards (`Club`, `Goad`, `Window`,
 `Head`, `Plant`, `Pillar`) score nothing and are drawn dimmed with a cross,
 face-down cards (`House`, `Wheel`, `Fish`, `Mark`) hide their value until you
-play or discard them, `Psychic`, `Eye` and `Mouth` restrict what you may play
-(nothing is used up if the play is refused), `Hook` discards cards after every
-hand, `Serpent` always draws 3, `Arm` lowers the level of the hand you play,
-`Flint` halves its chips and multiplier, `Tooth` costs $1 per card, `Ox` empties
-your pockets when you play your most played hand, `Wall` and `Needle` change the
-target and `Water`, `Needle` and `Manacle` change discards, hands and hand size.
+play or discard them and are kept behind the sorted ones, `Psychic`, `Eye` and
+`Mouth` restrict what scores (any other hand can be played, but is used up for
+nothing), `Hook` discards cards after every hand, `Serpent` always draws 3,
+`Arm` lowers the level of the hand you play, `Flint` halves its chips and
+multiplier, `Tooth` costs $1 per card, `Ox` empties your pockets when you play
+your most played hand, `Wall` and `Needle` change the target and `Water`,
+`Needle` and `Manacle` change discards, hands and hand size.
 
 ### Cargo Features
 
@@ -132,6 +137,12 @@ target and `Water`, `Needle` and `Manacle` change discards, hands and hand size.
 `balatro_tui_core` has no UI dependencies, see
 [`examples/headless.rs`](balatro_tui_core/examples/headless.rs) for playing a run
 without a TUI.
+
+### Test
+
+```sh
+cargo test --workspace
+```
 
 ### Format and Lint
 
@@ -152,6 +163,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
 
 ## License
 
-This project is licensed under the MIT License. See [LICENSE](LICENSE) for details.
+This project is licensed under the GNU General Public License v3.0. See [LICENSE](LICENSE) for details.
 
 *NOTE: All rights of Balatro the game reside with the original developer LocalThunk.*

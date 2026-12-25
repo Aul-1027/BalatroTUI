@@ -4,7 +4,7 @@
 //! The strategy is naive: always play the first five cards in hand.
 //!
 //! ```sh
-//! cargo run --example headless -p balatro_tui_core -- <seed> [--endless]
+//! cargo run --example headless -p balatro_tui_core -- [seed] [--endless]
 //! ```
 
 use balatro_tui_core::{
@@ -14,18 +14,13 @@ use balatro_tui_core::{
 };
 
 fn main() {
-    let mut args = std::env::args().skip(1);
-    let seed = args.next().unwrap_or_else(|| "headless".to_owned());
-    let endless = args.next().is_some_and(|arg| arg == "--endless");
+    let (flags, seeds) = std::env::args()
+        .skip(1)
+        .partition::<Vec<_>, _>(|arg| arg == "--endless");
+    let seed = seeds.first().map_or("headless", String::as_str).to_owned();
+    let endless = !flags.is_empty();
 
-    let properties = RunProperties {
-        endless,
-        hand_size: 8,
-        max_discards: 3,
-        max_hands: 4,
-        seed: seed.clone(),
-        starting_money: 4,
-    };
+    let properties = RunProperties::standard(seed.clone(), endless);
     let mut run = Run::new(properties, Deck::standard(), ShuffleSource::from_seed(&seed))
         .expect("run can be created");
     run.start().expect("run can be started");

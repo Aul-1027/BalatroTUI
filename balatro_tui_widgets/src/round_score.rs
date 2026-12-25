@@ -1,13 +1,14 @@
 use ratatui::{
     buffer::Buffer,
     layout::{Constraint, Flex, Layout, Rect},
-    style::Color,
+    style::{Style, Stylize},
     text::Line,
     widgets::{Block, BorderType, StatefulWidget, Widget},
 };
 
 use super::{
     text_box::TextBoxWidget,
+    theme::MULT_COLOR,
     utility::{render_big_text, unit_widget},
 };
 
@@ -38,8 +39,8 @@ impl StatefulWidget for RoundScoreWidget {
     fn render(self, area: Rect, buf: &mut Buffer, state: &mut Self::State) {
         // Prepare widgets
         let round_score_content = [
-            Line::from("Round").centered(),
-            Line::from("Score").centered(),
+            Line::from("Round").bold().centered(),
+            Line::from("Score").bold().centered(),
         ];
 
         // Prepare areas
@@ -54,9 +55,11 @@ impl StatefulWidget for RoundScoreWidget {
 
         // Render widgets
         TextBoxWidget::new(round_score_content).render(round_score_text_area, buf);
-        let value_block = Block::bordered().border_type(BorderType::Rounded);
+        let value_block = Block::bordered()
+            .border_type(BorderType::Rounded)
+            .border_style(Style::new().fg(MULT_COLOR));
         let value_area = value_block.inner(round_score_value_area);
         value_block.render(round_score_value_area, buf);
-        render_big_text(&state.to_string(), Color::Red, value_area, buf);
+        render_big_text(&state.to_string(), MULT_COLOR, value_area, buf);
     }
 }

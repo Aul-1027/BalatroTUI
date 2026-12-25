@@ -25,7 +25,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: nightly
           components: rustfmt
@@ -41,12 +41,12 @@ jobs:
     steps:
       - name: Checkout Actions Repository
         uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: nightly
 
       - name: Check spelling
-        uses: crate-ci/typos@master
+        uses: crate-ci/typos@53821664afd79bb88fcdd22fdc2f49d8d3f6cac9 # v1
 
       - run: cargo +nightly doc --no-deps
 
@@ -56,13 +56,12 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: nightly
           components: clippy
 
       - name: "Run clippy"
-        # we cannot use `--all-features` because `envman` has features that are mutually exclusive.
         run: |
           cargo +nightly clippy --workspace --all-features -- -D warnings
 
@@ -72,7 +71,7 @@ jobs:
   #   timeout-minutes: 30
   #   steps:
   #     - uses: actions/checkout@v4
-  #     - uses: dtolnay/rust-toolchain@master
+  #     - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
   #       with:
   #         toolchain: nightly
   #         components: llvm-tools-preview
@@ -98,18 +97,30 @@ jobs:
     name: Build and Test
     timeout-minutes: 20
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
+        features:
+          - "--all-features"
+          - "--no-default-features"
+          - "--no-default-features --features multithreading"
+          - "--no-default-features --features tokio"
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: nightly
 
-      - uses: taiki-e/install-action@nextest
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
+        with:
+          tool: nextest
       - name: "Build and test"
-        run: cargo +nightly nextest run --workspace --all-features
+        run: cargo +nightly nextest run --workspace ${{ matrix.features }}
+
+      # nextest does not run documentation tests.
+      - name: "Test documentation"
+        run: cargo +nightly test --doc --workspace ${{ matrix.features }}
 
   # TODO: Add examples build
   # TODO: Add benchmark tests

@@ -1,7 +1,7 @@
 use ratatui::{
     buffer::Buffer,
     layout::{Constraint, Flex, Layout, Margin, Rect},
-    style::{Color, Stylize},
+    style::Stylize,
     text::Line,
     widgets::{Paragraph, StatefulWidget, Widget, Wrap},
 };
@@ -9,6 +9,7 @@ use ratatui::{
 use super::{
     blind_badge::{BlindBadgeWidget, BlindBadgeWidgetState},
     text_box::TextBoxWidget,
+    theme::{MONEY_COLOR, MULT_COLOR},
     utility::get_line_with_chips,
 };
 
@@ -114,10 +115,10 @@ impl StatefulWidget for RoundInfoWidget<'_> {
         // Prepare variables
         let round_info_content = [
             Line::from("Score at least").centered(),
-            get_line_with_chips(self.target_score.to_string(), Color::Red).centered(),
+            get_line_with_chips(self.target_score.to_string().bold(), MULT_COLOR).centered(),
             Line::from(vec![
                 "Reward: ".into(),
-                "$".repeat(self.reward).yellow().bold(),
+                "$".repeat(self.reward).fg(MONEY_COLOR).bold(),
             ])
             .centered(),
         ];

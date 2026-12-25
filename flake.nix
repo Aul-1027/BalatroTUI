@@ -16,21 +16,16 @@
       system:
       let
         pkgs = import nixpkgs { inherit system; };
-        rustPlatform = pkgs.rustPackages;
+        manifest = builtins.fromTOML (builtins.readFile ./Cargo.toml);
       in
       {
-        packages.default = pkgs.rustPlatform.buildRustPackage rec {
+        packages.default = pkgs.rustPlatform.buildRustPackage {
           pname = "balatro_tui";
-          version = "0.1.4";
+          version = manifest.workspace.package.version;
 
-          src = pkgs.fetchFromGitHub {
-            owner = "Passeriform";
-            repo = "BalatroTUI";
-            tag = "v${version}";
-            hash = "sha256-BcmGZXipzlr2GeYWwGEukLWqKxOdF0jOA3lZQnGtPDY=";
-          };
+          src = self;
 
-          cargoHash = "sha256-Jlf3PvphAYDUoDsW82gufStLgE0ocHlBPMGEB73CSY0=";
+          cargoLock.lockFile = ./Cargo.lock;
 
           meta = {
             description = "A TUI clone of Balatro, a game by LocalThunk";

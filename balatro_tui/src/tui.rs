@@ -23,6 +23,8 @@ use tracing::error;
 pub struct Tui {
     /// Crossterm backend terminal instance.
     terminal: Terminal<Backend<Stderr>>,
+    /// Whether the terminal was taken over and has to be restored.
+    entered: bool,
 }
 
 impl Tui {
@@ -32,13 +34,16 @@ impl Tui {
         Ok(Self {
             terminal: Terminal::new(Backend::new(stderr()))
                 .wrap_err("Unable to create a terminal instance using crossterm backend")?,
+            entered: false,
         })
     }
 
     /// Activates Tui instance and registers panic handlers.
-    pub fn enter(&self) -> Result<()> {
-        enable_raw_mode()?;
+    pub fn enter(&mut self) -> Result<()> {
         init_panic_hook()?;
+        // Set first, so that dropping restores whatever succeeded.
+        self.entered = true;
+        enable_raw_mode()?;
         crossterm::execute!(
             stderr(),
             EnterAlternateScreen,
@@ -48,38 +53,14 @@ impl Tui {
         Ok(())
     }
 
-    /// Deactivates Tui instance.
-    pub fn exit(&self) -> Result<()> {
-        crossterm::execute!(
-            stderr(),
-            LeaveAlternateScreen,
-            DisableMouseCapture,
-            cursor::Show
-        )?;
-        disable_raw_mode()?;
-        Ok(())
-    }
-
-    /// Suspends Tui instance.
-    pub fn suspend(&self) -> Result<()> {
-        self.exit()?;
-        #[expect(
-            unsafe_code,
-            reason = "Intended: Instead of directly exiting, this allows terminal to cleanup and return back to normal mode."
-        )]
-        #[cfg(not(windows))]
-        // SAFETY: Sending terminal stop signal marks the end of the terminal access operations.
-        // There should be no operation sent after this point.
-        unsafe {
-            _ = libc::raise(libc::SIGTSTP);
+    /// Deactivates Tui instance. Does nothing if it is not active.
+    pub fn exit(&mut self) -> Result<()> {
+        if !self.entered {
+            return Ok(());
         }
-        Ok(())
-    }
+        self.entered = false;
 
-    /// Resumes Tui instance.
-    pub fn resume(&self) -> Result<()> {
-        self.enter()?;
-        Ok(())
+        restore_terminal()
     }
 }
 
@@ -102,11 +83,28 @@ impl DerefMut for Tui {
 impl Drop for Tui {
     #[inline]
     fn drop(&mut self) {
-        assert!(
-            self.exit().is_ok(),
-            "Failed to drop tui as exit call failed."
-        );
+        // Panicking here would abort the program if it is already panicking.
+        if let Err(err) = self.exit() {
+            error!("Unable to restore the terminal: {err:?}.");
+        }
     }
+}
+
+/// Gives the terminal back to the shell.
+///
+/// Every step is attempted, even if an earlier one fails.
+fn restore_terminal() -> Result<()> {
+    let screen = crossterm::execute!(
+        stderr(),
+        LeaveAlternateScreen,
+        DisableMouseCapture,
+        cursor::Show
+    );
+    let raw_mode = disable_raw_mode();
+    screen?;
+    raw_mode?;
+
+    Ok(())
 }
 
 /// Whether the user asked for backtraces on panic (`RUST_BACKTRACE=1`).
@@ -171,18 +169,15 @@ fn init_panic_hook() -> Result<()> {
     eyre_hook.install()?;
 
     set_hook(Box::new(move |panic_info| {
-        if let Ok(tui) = Tui::new() {
-            if let Err(err) = tui.exit() {
-                error!("Unable to exit Terminal: {:?}.", err);
-            }
+        if let Err(err) = restore_terminal() {
+            error!("Unable to restore the terminal: {err:?}.");
         }
 
         let msg = format!("{}", panic_hook.panic_report(panic_info));
         let issue_url = issue_template_url(panic_info);
         let msg = format!("{msg}\nReport this panic with a prefilled issue:\n{issue_url}\n");
 
-        #[cfg(not(debug_assertions))]
-        {
+        if !cfg!(debug_assertions) {
             eprintln!("{}", msg); // prints color-eyre stack trace to stderr
             use human_panic::{Metadata, handle_dump, print_msg};
             let meta = Metadata::new(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"))
@@ -197,8 +192,7 @@ fn init_panic_hook() -> Result<()> {
 
         error!("Error: {}", strip_ansi_escapes::strip_str(msg));
 
-        #[cfg(debug_assertions)]
-        if backtrace_enabled() {
+        if cfg!(debug_assertions) && backtrace_enabled() {
             use better_panic::{Settings, Verbosity};
             // Better Panic stacktrace that is only enabled when debugging and
             // `RUST_BACKTRACE=1` is set.

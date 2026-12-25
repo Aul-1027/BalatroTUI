@@ -147,8 +147,8 @@ impl Suit {
 ///
 /// Since the scoring is independent of the ordinal, the rank carries additional
 /// property of score that equates to ordinal value of a card from 2 through 10.
-/// Ace and all face cards score for 10 points. The score for a rank can be
-/// fetched using [`Self::get_score()`].
+/// Ace scores for 11 points and all face cards for 10 points. The score for a
+/// rank can be fetched using [`Self::get_score()`].
 ///
 /// Since, the cards are comparable values, [`std::ops::Add`] and
 /// [`std::ops::Sub`] implementations are provided for rank using their ordinal
@@ -173,7 +173,7 @@ impl Suit {
 )]
 pub enum Rank {
     /// Ace rank (A)
-    #[strum(serialize = "A", serialize = "1", props(score = 10, display = "A"))]
+    #[strum(serialize = "A", serialize = "1", props(score = 11, display = "A"))]
     Ace = 0,
     /// Two rank (2)
     #[strum(serialize = "2", props(score = 2))]
@@ -275,13 +275,12 @@ impl PartialOrd for Rank {
 impl Ord for Rank {
     #[inline]
     fn cmp(&self, other: &Self) -> Ordering {
-        if self == &Self::Ace {
-            return Ordering::Greater;
+        match (self, other) {
+            (Self::Ace, Self::Ace) => Ordering::Equal,
+            (Self::Ace, _) => Ordering::Greater,
+            (_, Self::Ace) => Ordering::Less,
+            _ => (*self as usize).cmp(&(*other as usize)),
         }
-        if other == &Self::Ace {
-            return Ordering::Less;
-        }
-        (*self as usize).cmp(&(*other as usize))
     }
 }
 
@@ -314,6 +313,11 @@ pub struct Card {
     /// Whether the card is currently face down, so its value is hidden from
     /// the player. Cards are turned face up when played or discarded.
     pub face_down: bool,
+    /// Whether this very card was played in the small or big blind of the
+    /// current ante. Such cards are debuffed by [`Bosses::Pillar`].
+    ///
+    /// [`Bosses::Pillar`]: crate::blind::Bosses::Pillar
+    pub played_this_ante: bool,
 }
 
 /// A seal is a permanent mark on a [`Card`] that has an effect of its own,
@@ -411,6 +415,7 @@ impl Card {
             enhancement: None,
             seal: None,
             face_down: false,
+            played_this_ante: false,
         }
     }
 
@@ -445,8 +450,8 @@ impl FromStr for Card {
 }
 
 /// Trait that defines sorting methods for cards. This trait is implemented over
-/// a slice of cards and thus methods can be used over [`\[Card;N\]`],
-/// [`&\[Card\]`] and [`Vec<Card>`]
+/// a slice of cards and thus methods can be used over `[Card; N]`,
+/// `&[Card]` and `Vec<Card>`
 pub trait Sortable {
     /// In-place sorts the cards by [`Suit`] first and then by descending order
     /// of [`Rank`].
@@ -454,22 +459,22 @@ pub trait Sortable {
     /// In-place sorts the cards by descending order of [`Rank`] first and then
     /// by [`Suit`].
     fn sort_by_rank(&mut self);
-    /// Creates a new sorted [`Vec<Card>`] using the rules from
+    /// Creates a new sorted `Vec<Card>` using the rules from
     /// [`Sortable::sort_by_suit()`].
     #[must_use = "Sorted cards must be used."]
     fn sorted_by_suit(&self) -> Vec<Card>;
-    /// Creates a new sorted [`Vec<Card>`] using the rules from
+    /// Creates a new sorted `Vec<Card>` using the rules from
     /// [`Sortable::sort_by_rank()`].
     #[must_use = "Sorted cards must be used."]
     fn sorted_by_rank(&self) -> Vec<Card>;
     /// Groups the played cards by their [`Suit`], gets the count of each group,
-    /// sorts them in descending order based on the count, and returns the
-    /// [`Vec<(Suit, usize)`]
+    /// sorts them in descending order based on the count and then the suit, and
+    /// returns the `Vec<(Suit, usize)>`
     #[must_use = "Grouped suits must be used."]
     fn grouped_by_suit(&self) -> Result<Vec<(Suit, usize)>, ArithmeticError>;
     /// Groups the played cards by their [`Rank`], gets the count of each group,
-    /// sorts them in descending order based on the count, and returns the
-    /// [`Vec<(Rank, usize)`]
+    /// sorts them in descending order based on the count and then the rank, and
+    /// returns the `Vec<(Rank, usize)>`
     #[must_use = "Grouped ranks must be used."]
     fn grouped_by_rank(&self) -> Result<Vec<(Rank, usize)>, ArithmeticError>;
 }
@@ -520,7 +525,7 @@ impl Sortable for [Card] {
                 groups
             })
             .into_iter()
-            .sorted_by_key(|group| group.1)
+            .sorted_by_key(|&(group, count)| (count, group))
             .rev()
             .collect())
     }
@@ -546,7 +551,7 @@ impl Sortable for [Card] {
                 groups
             })
             .into_iter()
-            .sorted_by_key(|group| group.1)
+            .sorted_by_key(|&(group, count)| (count, group))
             .rev()
             .collect())
     }
@@ -704,6 +709,28 @@ mod tests {
         ];
 
         assert_eq!(parsed_cards, expected_cards);
+    }
+
+    #[test]
+    fn aces_are_equal_to_each_other_and_above_the_rest() {
+        assert_eq!(Rank::Ace.cmp(&Rank::Ace), Ordering::Equal);
+        assert_eq!(Rank::Ace.cmp(&Rank::King), Ordering::Greater);
+        assert_eq!(Rank::King.cmp(&Rank::Ace), Ordering::Less);
+    }
+
+    #[test]
+    fn groups_of_the_same_size_are_ordered_by_rank() {
+        let cards = [Rank::Two, Rank::King, Rank::Eight, Rank::Ace, Rank::Eight]
+            .map(|rank| Card::new(rank, Suit::Club));
+
+        for _ in 0..50 {
+            assert_eq!(cards.grouped_by_rank().unwrap(), vec![
+                (Rank::Eight, 2),
+                (Rank::Ace, 1),
+                (Rank::King, 1),
+                (Rank::Two, 1),
+            ]);
+        }
     }
 
     #[test]

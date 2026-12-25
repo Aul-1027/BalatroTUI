@@ -121,7 +121,7 @@ pub enum ScoringHand {
     /// ## Examples
     /// - 7♣, 6♣, 8♣, 5♣, 4♣
     /// - K♥, Q♥, J♥, 10♥, 9♥
-    #[strum(serialize = "Straight Flush", props(chips = 60, multiplier = 7, level_chips = 40, level_multiplier = 4))]
+    #[strum(serialize = "Straight Flush", props(chips = 100, multiplier = 8, level_chips = 40, level_multiplier = 4))]
     StraightFlush,
     /// [`ScoringHand::FourOfAKind`] is scored when played cards have four cards
     /// of the same [`Rank`]. The remaining card isn't scored.
@@ -129,7 +129,7 @@ pub enum ScoringHand {
     /// ## Examples
     /// - 7♣, 7♥, 7♦, 7♣, 4♦
     /// - 6♦, 6♥, 5♦, 6♣, 6♥
-    #[strum(serialize = "Four of a Kind", props(chips = 40, multiplier = 4, level_chips = 30, level_multiplier = 3))]
+    #[strum(serialize = "Four of a Kind", props(chips = 60, multiplier = 7, level_chips = 30, level_multiplier = 3))]
     FourOfAKind,
     /// [`ScoringHand::FullHouse`] is scored when played cards have two cards of
     /// the same [`Rank`] and another three of the same [`Rank`].
@@ -137,14 +137,14 @@ pub enum ScoringHand {
     /// ## Examples
     /// 6♣, 5♥, 5♦, 6♣, 5♦
     /// 3♥, A♥, A♦, A♣, 3♣
-    #[strum(serialize = "Full House", props(chips = 35, multiplier = 4, level_chips = 25, level_multiplier = 2))]
+    #[strum(serialize = "Full House", props(chips = 40, multiplier = 4, level_chips = 25, level_multiplier = 2))]
     FullHouse,
     /// [`ScoringHand::Flush`] is scored when played cards have five cards of
     /// the same [`super::card::Suit`] regardless of their [`Rank`].
     ///
     /// ## Examples
     /// A♦, 3♦, 5♦, 8♦, 10♦
-    #[strum(serialize = "Flush", props(chips = 30, multiplier = 4, level_chips = 15, level_multiplier = 2))]
+    #[strum(serialize = "Flush", props(chips = 35, multiplier = 4, level_chips = 15, level_multiplier = 2))]
     Flush,
     /// [`ScoringHand::Straight`] is scored when played cards have five cards
     /// that form a sequence of consecutive [`Rank`] regardless of their
@@ -152,9 +152,9 @@ pub enum ScoringHand {
     ///
     /// ## Examples
     /// 4♣, 6♥, 5♦, 3♣, 7♦
-    #[strum(serialize = "Straight", props(chips = 30, multiplier = 3, level_chips = 30, level_multiplier = 3))]
+    #[strum(serialize = "Straight", props(chips = 30, multiplier = 4, level_chips = 30, level_multiplier = 3))]
     Straight,
-    #[strum(serialize = "Three of a Kind", props(chips = 20, multiplier = 2, level_chips = 20, level_multiplier = 2))]
+    #[strum(serialize = "Three of a Kind", props(chips = 30, multiplier = 3, level_chips = 20, level_multiplier = 2))]
     /// [`ScoringHand::ThreeOfAKind`] is scored when played cards have three
     /// cards that have the same [`Rank`]. Rest of the cards are not scored.
     ///
@@ -244,7 +244,7 @@ struct StraightTestReport {
 }
 
 /// Rules of the blind that change how cards are scored.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ScoreRules {
     /// Cards of this suit are debuffed.
     pub debuffed_suit: Option<Suit>,
@@ -252,15 +252,14 @@ pub struct ScoreRules {
     pub debuff_faces: bool,
     /// The base chips and multiplier of hands are halved.
     pub halve_base: bool,
-    /// Cards that are debuffed because they were played earlier.
-    pub debuffed_cards: Vec<Card>,
+    /// Cards that were played earlier in the ante are debuffed.
+    pub debuff_played: bool,
 }
 
 impl ScoreRules {
-    /// Rules of a blind. `played_this_ante` are the cards played earlier in
-    /// the ante, which only matter for [`Bosses::Pillar`].
+    /// Rules of a blind.
     #[must_use = "Created rules must be used."]
-    pub fn for_blind(blind: Blind, played_this_ante: &[Card]) -> Self {
+    pub fn for_blind(blind: Blind) -> Self {
         let Blind::Boss(boss) = blind else {
             return Self::default();
         };
@@ -273,7 +272,7 @@ impl ScoreRules {
             Bosses::Head => rules.debuffed_suit = Some(Suit::Heart),
             Bosses::Plant => rules.debuff_faces = true,
             Bosses::Flint => rules.halve_base = true,
-            Bosses::Pillar => rules.debuffed_cards = played_this_ante.to_vec(),
+            Bosses::Pillar => rules.debuff_played = true,
             _ => (),
         }
 
@@ -285,10 +284,7 @@ impl ScoreRules {
     pub fn is_debuffed(&self, card: &Card) -> bool {
         self.debuffed_suit == Some(card.suit)
             || (self.debuff_faces && card.is_face())
-            || self
-                .debuffed_cards
-                .iter()
-                .any(|played| played.rank == card.rank && played.suit == card.suit)
+            || (self.debuff_played && card.played_this_ante)
     }
 }
 
@@ -318,8 +314,14 @@ pub struct ScoreBreakdown {
     /// Chips contributed by each scored card, in scoring order. Debuffed
     /// cards contribute nothing.
     pub card_chips: Vec<usize>,
-    /// Multiplier of the hand at its level, including that of scored mult
-    /// cards, before jokers.
+    /// Position among the played cards of the card behind each entry of
+    /// [`Self::card_chips`]. A card that scores twice is listed twice.
+    pub card_indices: Vec<usize>,
+    /// Multiplier added along with each entry of [`Self::card_chips`], `0` for
+    /// all but mult cards.
+    pub card_multipliers: Vec<usize>,
+    /// Multiplier of the hand at its level, including
+    /// [`Self::card_multipliers`], before jokers.
     pub multiplier: usize,
     /// Jokers that fired, from left to right. Jokers that did not apply to
     /// the hand are left out.
@@ -330,9 +332,29 @@ pub struct ScoreBreakdown {
     pub joker_multiplier: usize,
     /// Money earned while scoring, from gold seals.
     pub money: usize,
-    /// Final score. Without jokers that multiply, this is `(base_chips +
+    /// Final score, at most [`usize::MAX`]. Without jokers that multiply, this is `(base_chips +
     /// sum(card_chips) + joker_chips) * (multiplier + joker_multiplier)`.
     pub total: usize,
+}
+
+impl ScoreBreakdown {
+    /// The same hand, but scoring nothing at all.
+    #[must_use = "Breakdown must be used."]
+    pub fn scoring_nothing(self) -> Self {
+        Self {
+            base_chips: 0,
+            card_chips: vec![],
+            card_indices: vec![],
+            card_multipliers: vec![],
+            multiplier: 0,
+            joker_triggers: vec![],
+            joker_chips: 0,
+            joker_multiplier: 0,
+            money: 0,
+            total: 0,
+            ..self
+        }
+    }
 }
 
 /// Container for static scoring methods.
@@ -344,6 +366,8 @@ pub struct Scorer;
 
 impl Scorer {
     /// Returns chips and multiplier for a [`ScoringHand`] at a given level.
+    ///
+    /// Both saturate at [`usize::MAX`].
     #[inline]
     pub fn get_chips_and_multiplier(
         scoring_hand: ScoringHand,
@@ -353,19 +377,33 @@ impl Scorer {
         let scale = |base: &str, per_level: &str| -> Result<usize, ScorerError> {
             Ok(scoring_hand
                 .get_int_property(base)?
-                .checked_add(
+                .saturating_add(
                     scoring_hand
                         .get_int_property(per_level)?
-                        .checked_mul(extra_levels)
-                        .ok_or(ArithmeticError::Overflow("multiplication"))?,
-                )
-                .ok_or(ArithmeticError::Overflow("addition"))?)
+                        .saturating_mul(extra_levels),
+                ))
         };
 
         Ok((
             scale("chips", "level_chips")?,
             scale("multiplier", "level_multiplier")?,
         ))
+    }
+
+    /// Returns chips and multiplier that a [`ScoringHand`] starts with at a
+    /// given level, under the rules of the blind.
+    pub fn get_base(
+        scoring_hand: ScoringHand,
+        level: NonZeroUsize,
+        rules: &ScoreRules,
+    ) -> Result<(usize, usize), ScorerError> {
+        let (chips, multiplier) = Self::get_chips_and_multiplier(scoring_hand, level)?;
+
+        Ok(if rules.halve_base {
+            ((chips / 2).max(1), (multiplier / 2).max(1))
+        } else {
+            (chips, multiplier)
+        })
     }
 
     /// Tests for a straight in a slice of [`Card`] and returns a
@@ -509,8 +547,9 @@ impl Scorer {
         Ok(Self::score_breakdown(cards, levels, jokers, rules)?.total)
     }
 
-    /// Picks the cards that score, given the ranks that scored.
-    fn pick_scored_cards(cards: &[Card], scored_ranks: &[Rank]) -> Vec<Card> {
+    /// Picks the positions of the cards that score, given the ranks that
+    /// scored.
+    fn pick_scored_indices(cards: &[Card], scored_ranks: &[Rank]) -> Vec<usize> {
         let mut used = vec![false; cards.len()];
 
         scored_ranks
@@ -524,7 +563,7 @@ impl Scorer {
                     })
                     .map(|(index, _)| index)?;
                 *used.get_mut(index)? = true;
-                cards.get(index).copied()
+                Some(index)
             })
             .collect()
     }
@@ -584,36 +623,43 @@ impl Scorer {
         let (scoring_hand, scored_ranks) = Self::get_scoring_hand(cards)?;
         let scoring_hand = scoring_hand.ok_or(ScorerError::EmptyHandScoredError)?;
         let level = levels.get(scoring_hand);
-        let (mut base_chips, mut hand_multiplier) =
-            Self::get_chips_and_multiplier(scoring_hand, level)?;
-        if rules.halve_base {
-            base_chips = (base_chips / 2).max(1);
-            hand_multiplier = (hand_multiplier / 2).max(1);
-        }
+        let (base_chips, hand_multiplier) = Self::get_base(scoring_hand, level, rules)?;
 
-        let scored_cards = Self::pick_scored_cards(cards, &scored_ranks);
+        let scored_indices = Self::pick_scored_indices(cards, &scored_ranks);
+        let scored_cards = scored_indices
+            .iter()
+            .filter_map(|index| cards.get(*index).copied())
+            .collect::<Vec<_>>();
         let mut card_chips = vec![];
+        let mut card_indices = vec![];
+        let mut card_multipliers = vec![];
         let mut multiplier = hand_multiplier;
         let mut money = 0_usize;
-        for card in &scored_cards {
+        for (card, index) in scored_cards.iter().zip(scored_indices) {
             if rules.is_debuffed(card) {
                 card_chips.push(0);
+                card_indices.push(index);
+                card_multipliers.push(0);
                 continue;
             }
             // A red seal scores the card a second time.
             let times = if card.seal == Some(Seal::Red) { 2 } else { 1 };
             for _ in 0..times {
                 let mut chips = card.rank.get_score()?;
+                let mut added = 0;
                 match card.enhancement {
                     Some(Enhancement::Bonus) => {
                         chips = chips.saturating_add(Enhancement::BONUS_CHIPS);
                     }
                     Some(Enhancement::Mult) => {
-                        multiplier = multiplier.saturating_add(Enhancement::MULT_BONUS);
+                        added = Enhancement::MULT_BONUS;
                     }
                     Some(Enhancement::Gold) | None => (),
                 }
+                multiplier = multiplier.saturating_add(added);
                 card_chips.push(chips);
+                card_indices.push(index);
+                card_multipliers.push(added);
             }
             if card.seal == Some(Seal::Gold) {
                 money = money.saturating_add(Seal::GOLD_PAYOUT);
@@ -645,15 +691,15 @@ impl Scorer {
         let joker_multiplier = joker_triggers
             .iter()
             .fold(0_usize, |total, trigger| total.saturating_add(trigger.multiplier));
-        let total = chips_total
-            .checked_mul(multiplier_total)
-            .ok_or(ArithmeticError::Overflow("multiplication"))?;
+        let total = chips_total.saturating_mul(multiplier_total);
 
         Ok(ScoreBreakdown {
             scoring_hand,
             level,
             base_chips,
             card_chips,
+            card_indices,
+            card_multipliers,
             multiplier,
             joker_triggers,
             joker_chips,
@@ -667,7 +713,6 @@ impl Scorer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::card::Suit;
 
     #[test]
     fn score_flush_five() {
@@ -1111,7 +1156,7 @@ mod tests {
     #[test]
     fn debuffed_cards_score_nothing_and_trigger_nothing() {
         let hearts = [card(Rank::Nine, Suit::Heart), card(Rank::Nine, Suit::Heart)];
-        let rules = ScoreRules::for_blind(Blind::Boss(Bosses::Head), &[]);
+        let rules = ScoreRules::for_blind(Blind::Boss(Bosses::Head));
 
         let breakdown = score(&hearts, &[Joker::Lusty], &rules);
 
@@ -1123,8 +1168,9 @@ mod tests {
     #[test]
     fn each_debuffing_boss_hits_what_it_says() {
         let king = card(Rank::King, Suit::Spade);
-        let five = card(Rank::Five, Suit::Club);
-        let rules = |boss| ScoreRules::for_blind(Blind::Boss(boss), &[five]);
+        let mut five = card(Rank::Five, Suit::Club);
+        five.played_this_ante = true;
+        let rules = |boss| ScoreRules::for_blind(Blind::Boss(boss));
 
         assert!(rules(Bosses::Goad).is_debuffed(&king));
         assert!(!rules(Bosses::Goad).is_debuffed(&five));
@@ -1134,13 +1180,54 @@ mod tests {
         assert!(rules(Bosses::Pillar).is_debuffed(&five), "played earlier");
         assert!(!rules(Bosses::Pillar).is_debuffed(&king));
         assert!(!rules(Bosses::Hook).is_debuffed(&king));
-        assert!(!ScoreRules::for_blind(Blind::Big, &[five]).is_debuffed(&five));
+        assert!(!ScoreRules::for_blind(Blind::Big).is_debuffed(&five));
+    }
+
+    #[test]
+    fn hands_are_worth_what_they_are_in_the_original() {
+        let expected = [
+            (ScoringHand::FlushFive, 160, 16),
+            (ScoringHand::FlushHouse, 140, 14),
+            (ScoringHand::FiveOfAKind, 120, 12),
+            (ScoringHand::RoyalFlush, 100, 8),
+            (ScoringHand::StraightFlush, 100, 8),
+            (ScoringHand::FourOfAKind, 60, 7),
+            (ScoringHand::FullHouse, 40, 4),
+            (ScoringHand::Flush, 35, 4),
+            (ScoringHand::Straight, 30, 4),
+            (ScoringHand::ThreeOfAKind, 30, 3),
+            (ScoringHand::TwoPair, 20, 2),
+            (ScoringHand::Pair, 10, 2),
+            (ScoringHand::HighCard, 5, 1),
+        ];
+
+        assert_eq!(expected.len(), ScoringHand::COUNT);
+        for (hand, chips, multiplier) in expected {
+            assert_eq!(
+                Scorer::get_chips_and_multiplier(hand, NonZeroUsize::MIN).unwrap(),
+                (chips, multiplier),
+                "{hand}"
+            );
+        }
+        assert_eq!(Rank::Ace.get_score().unwrap(), 11);
+    }
+
+    #[test]
+    fn scores_that_are_too_large_saturate() {
+        let mut levels = HandLevels::default();
+        _ = levels.0.insert(ScoringHand::Pair, NonZeroUsize::MAX);
+        let nines = [card(Rank::Nine, Suit::Club), card(Rank::Nine, Suit::Heart)];
+
+        let breakdown =
+            Scorer::score_breakdown(&nines, &levels, &[], &ScoreRules::default()).unwrap();
+
+        assert_eq!(breakdown.total, usize::MAX);
     }
 
     #[test]
     fn flint_halves_the_base_of_the_hand() {
         let nines = [card(Rank::Nine, Suit::Club), card(Rank::Nine, Suit::Heart)];
-        let rules = ScoreRules::for_blind(Blind::Boss(Bosses::Flint), &[]);
+        let rules = ScoreRules::for_blind(Blind::Boss(Bosses::Flint));
 
         let breakdown = score(&nines, &[], &rules);
 
@@ -1160,9 +1247,26 @@ mod tests {
         let breakdown = score(&[red, gold], &[], &ScoreRules::default());
 
         assert_eq!(breakdown.card_chips, vec![9, 9, 9]);
+        assert_eq!(breakdown.card_indices, vec![0, 0, 1]);
+        assert_eq!(breakdown.card_multipliers, vec![4, 4, 0]);
         assert_eq!(breakdown.multiplier, 2 + 4 + 4, "the mult card triggers twice");
         assert_eq!(breakdown.money, 3);
         assert_eq!(breakdown.total, (10 + 27) * 10);
+    }
+
+    #[test]
+    fn a_high_card_always_scores_the_highest_card() {
+        let cards = [
+            card(Rank::Two, Suit::Spade),
+            card(Rank::King, Suit::Heart),
+            card(Rank::Eight, Suit::Club),
+        ];
+
+        for _ in 0..50 {
+            let breakdown = score(&cards, &[], &ScoreRules::default());
+            assert_eq!(breakdown.total, 5 + 10);
+            assert_eq!(breakdown.card_indices, vec![1]);
+        }
     }
 
     #[test]
@@ -1171,7 +1275,7 @@ mod tests {
         gold.seal = Some(Seal::Gold);
         let mut red = card(Rank::Nine, Suit::Heart);
         red.seal = Some(Seal::Red);
-        let rules = ScoreRules::for_blind(Blind::Boss(Bosses::Head), &[]);
+        let rules = ScoreRules::for_blind(Blind::Boss(Bosses::Head));
 
         let breakdown = score(&[gold, red], &[], &rules);
 

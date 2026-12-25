@@ -25,7 +25,7 @@ pub enum StrumError {
     #[error("Parsing enum from string failed: {0:?}")]
     FromStringError(#[from] ParseError),
 
-    /// Provides conversion from [`ParseError`] to [`StrumError`] using
+    /// Provides conversion from [`ParseIntError`] to [`StrumError`] using
     /// [`str::parse()`].
     #[error("Parsing integer property from enum failed: {0:?}")]
     ParseIntError(#[from] ParseIntError),
@@ -82,16 +82,11 @@ pub enum CoreError {
     #[error("Attempted to play hand but no hands remaining")]
     HandsExhaustedError,
 
-    /// Signifies that the power of the boss blind does not allow the play.
-    /// These errors are expected during play.
-    #[error("{0}")]
-    BlindRule(&'static str),
-
-    /// Provides conversion from [`ArithmeticError`] to [`ScorerError`].
+    /// Provides conversion from [`ArithmeticError`] to [`CoreError`].
     #[error("Arithmetic error occurred in core")]
     ArithmeticError(#[from] ArithmeticError),
 
-    /// Provides conversion from [`ScorerError`] to [`ScorerError`].
+    /// Provides conversion from [`ScorerError`] to [`CoreError`].
     #[error("Scoring error occurred in scorer")]
     ScorerError(#[from] ScorerError),
 
@@ -100,7 +95,7 @@ pub enum CoreError {
     #[error("{0}")]
     ShopError(#[from] ShopError),
 
-    /// Provides conversion from [`StrumError`] to [`ScorerError`].
+    /// Provides conversion from [`StrumError`] to [`CoreError`].
     #[error("Strum error occurred in parsing enum")]
     StrumError(#[from] StrumError),
 }

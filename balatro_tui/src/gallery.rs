@@ -194,7 +194,7 @@ mod tests {
     #[test]
     fn small_terminals_leave_out_what_does_not_fit_instead_of_panicking() {
         for (width, height) in [(20, 5), (80, 24), (150, 12), (1, 1)] {
-            let _ = draw(width, height);
+            drop(draw(width, height));
         }
     }
 }

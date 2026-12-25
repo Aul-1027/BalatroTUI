@@ -15,13 +15,13 @@ use strum::{IntoEnumIterator, VariantArray};
 
 use super::{
     blind::{Blind, Bosses, FINAL_ANTE},
-    card::{Card, Enhancement, Seal, Sortable},
+    card::{Card, Enhancement, Seal},
     consumable::{Consumable, MAX_CONSUMABLES, Planet, Spectral, Tarot},
     deck::Deck,
     joker::{Joker, MAX_JOKERS},
     pack::{OpenPack, PackItem},
     round::{Round, RoundProperties, ShuffleSource},
-    scorer::{HandLevels, ScoreBreakdown, Scorer, ScoringHand},
+    scorer::{HandLevels, ScoreBreakdown, ScoreRules, Scorer, ScoringHand},
     shared::Shared,
     shop::{
         BASE_REROLL_COST, CARD_SLOTS, CashOut, INTEREST_CAP, SEED_MONEY_INTEREST_CAP, Shop,
@@ -58,6 +58,21 @@ pub struct RunProperties {
     pub seed: String,
     /// Initial amount of money that the run starts with.
     pub starting_money: usize,
+}
+
+impl RunProperties {
+    /// What a regular run starts with.
+    #[must_use = "Created properties must be used."]
+    pub const fn standard(seed: String, endless: bool) -> Self {
+        Self {
+            endless,
+            hand_size: 8,
+            max_discards: 3,
+            max_hands: 4,
+            seed,
+            starting_money: 4,
+        }
+    }
 }
 
 /// Details about the upcoming round, shown between rounds.
@@ -108,8 +123,6 @@ pub struct Run {
     vouchers: Vec<Voucher>,
     /// How often each hand was played in the run.
     hand_play_counts: HashMap<ScoringHand, usize>,
-    /// Cards played in the small and big blind of the current ante.
-    played_this_ante: Vec<Card>,
     /// Source of randomness for shuffling and picking bosses.
     shuffle_source: ShuffleSource,
 }
@@ -155,7 +168,6 @@ impl Run {
             consumables: vec![],
             vouchers: vec![],
             hand_play_counts: HashMap::new(),
-            played_this_ante: vec![],
             shuffle_source,
         })
     }
@@ -327,9 +339,11 @@ impl Run {
                     .saturating_add(usize::from(self.has_voucher(Voucher::Grabber))),
             );
             if selection.blind == Blind::Small {
-                self.played_this_ante.clear();
+                // A new ante starts.
+                for card in self.deck.try_write()?.iter_mut() {
+                    card.played_this_ante = false;
+                }
             }
-            round.set_earlier_cards(self.played_this_ante.clone());
             round.start(&self.deck, &mut self.shuffle_source)?;
             self.stage = RunStage::Round(round);
         }
@@ -348,40 +362,58 @@ impl Run {
         levels
     }
 
-    /// Checks whether the cards may be played in the current round, and
-    /// returns how they would score. Does not change anything.
+    /// Level, chips and multiplier that a hand would start with if it was
+    /// played now, before any card is scored. The power of the boss blind
+    /// applies.
+    pub fn preview_base(
+        &self,
+        scoring_hand: ScoringHand,
+    ) -> Result<(NonZeroUsize, usize, usize), CoreError> {
+        let (levels, rules) = self.round().map_or_else(
+            || (self.hand_levels.clone(), ScoreRules::default()),
+            |round| (self.levels_for(round.blind(), scoring_hand), round.score_rules()),
+        );
+        let level = levels.get(scoring_hand);
+        let (chips, multiplier) = Scorer::get_base(scoring_hand, level, &rules)?;
+
+        Ok((level, chips, multiplier))
+    }
+
+    /// Returns how the cards would score in the current round. Does not change
+    /// anything.
     ///
-    /// Fails when the power of the boss blind forbids the play.
+    /// A hand that breaks the rule of the boss blind scores nothing, see
+    /// [`Round::broken_rule()`].
     pub fn preview_play(&self, cards: &[Card]) -> Result<ScoreBreakdown, CoreError> {
         let RunStage::Round(round) = &self.stage else {
             return Err(ShopError::CannotUse("Not in a round").into());
         };
-        round.check_play(cards)?;
         let (scoring_hand, _) = Scorer::get_scoring_hand(cards)?;
         let scoring_hand = scoring_hand.ok_or(crate::error::ScorerError::EmptyHandScoredError)?;
         let levels = self.levels_for(round.blind(), scoring_hand);
 
-        Ok(Scorer::score_breakdown(
-            cards,
-            &levels,
-            &self.jokers,
-            &round.score_rules(),
-        )?)
+        let breakdown =
+            Scorer::score_breakdown(cards, &levels, &self.jokers, &round.score_rules())?;
+
+        Ok(if round.broken_rule(cards)?.is_some() {
+            breakdown.scoring_nothing()
+        } else {
+            breakdown
+        })
     }
 
     /// Plays the given cards (already removed from hand) in the current round.
     ///
     /// The power of the boss blind applies: the Arm lowers the level of the
     /// hand, the Tooth takes $1 per card and the Ox takes all money when the
-    /// most played hand is played. Fails without changing anything if the
-    /// boss does not allow the play, see [`Self::preview_play()`].
+    /// most played hand is played. A hand that breaks the rule of the Psychic,
+    /// the Eye or the Mouth is used up but scores nothing.
     ///
     /// No-op if the run is not in a round.
     pub fn play_hand(&mut self, played_cards: &mut Vec<Card>) -> Result<(), CoreError> {
         let RunStage::Round(round) = &self.stage else {
             return Ok(());
         };
-        round.check_play(played_cards)?;
         let blind = round.blind();
         let (scoring_hand, _) = Scorer::get_scoring_hand(played_cards)?;
         let scoring_hand = scoring_hand.ok_or(crate::error::ScorerError::EmptyHandScoredError)?;
@@ -393,7 +425,11 @@ impl Run {
         let was_most_played = most_played > 0
             && self.hand_play_counts.get(&scoring_hand).copied().unwrap_or(0) == most_played;
         let count = played_cards.len();
-        let cards = played_cards.clone();
+        if matches!(blind, Blind::Small | Blind::Big) {
+            for card in played_cards.iter_mut() {
+                card.played_this_ante = true;
+            }
+        }
 
         if let RunStage::Round(round) = &mut self.stage {
             let breakdown = round.play_hand(
@@ -411,8 +447,7 @@ impl Run {
         match blind {
             Blind::Boss(Bosses::Tooth) => self.money = self.money.saturating_sub(count),
             Blind::Boss(Bosses::Ox) if was_most_played => self.money = 0,
-            Blind::Boss(_) => (),
-            Blind::Small | Blind::Big => self.played_this_ante.extend(cards),
+            Blind::Boss(_) | Blind::Small | Blind::Big => (),
         }
 
         Ok(())
@@ -486,10 +521,7 @@ impl Run {
                     }
                 }
             }
-            self.money = self
-                .money
-                .checked_add(cash_out.total())
-                .ok_or(ArithmeticError::Overflow("addition"))?;
+            self.money = self.money.saturating_add(cash_out.total());
 
             let beat_final_ante = properties.ante.get() >= FINAL_ANTE
                 && matches!(blind, Blind::Boss(_));
@@ -821,6 +853,8 @@ impl Run {
         let result = self.apply_consumable(consumable, target_cards);
         if result.is_err() {
             self.consumables.insert(index, consumable);
+        } else if let RunStage::Round(round) = &mut self.stage {
+            round.refill_empty_hand(&self.deck, &mut self.shuffle_source)?;
         }
 
         result
@@ -993,7 +1027,7 @@ impl Run {
             | Tarot::Emperor
             | Tarot::Judgement => (),
         }
-        round.hand().try_write()?.sort_by_rank();
+        round.arrange_hand()?;
 
         Ok(())
     }
@@ -1043,7 +1077,6 @@ impl Run {
 mod tests {
     use super::*;
     use crate::{
-        consumable::Planet,
         deck::DeckConstExt,
         pack::{Pack, PackKind, PackSize},
     };
@@ -1321,7 +1354,7 @@ mod tests {
 
         run.use_consumable(0, &[]).unwrap();
 
-        assert_eq!(run.hand_levels().get(crate::scorer::ScoringHand::Pair).get(), 2);
+        assert_eq!(run.hand_levels().get(ScoringHand::Pair).get(), 2);
         assert!(run.consumables().is_empty());
     }
 
@@ -1464,7 +1497,7 @@ mod tests {
 
         run.pick_pack_item(0).unwrap();
 
-        assert_eq!(run.hand_levels().get(crate::scorer::ScoringHand::Pair).get(), 2);
+        assert_eq!(run.hand_levels().get(ScoringHand::Pair).get(), 2);
         assert!(run.consumables().is_empty(), "used, not stored");
         assert!(run.shop().unwrap().open_pack().is_none(), "one pick, so the pack closes");
     }
@@ -1522,7 +1555,7 @@ mod tests {
     #[test]
     fn standard_pack_cards_join_the_deck() {
         let mut run = run(false);
-        let mut card = Card::new(crate::card::Rank::Ace, crate::card::Suit::Spade);
+        let mut card = Card::new(Rank::Ace, Suit::Spade);
         card.enhancement = Some(Enhancement::Gold);
         open_pack_with(&mut run, PackKind::Standard, PackSize::Normal, vec![PackItem::Card(card)]);
         let size = deck_size(&run);
@@ -1662,16 +1695,12 @@ mod tests {
         boss(&mut run, Bosses::Psychic, vec![]);
         let cards = hand_of(&run);
 
-        assert!(matches!(
-            run.preview_play(&cards[..2]),
-            Err(CoreError::BlindRule(_))
-        ));
-        assert!(matches!(
-            run.play_hand(&mut cards[..2].to_vec()),
-            Err(CoreError::BlindRule(_))
-        ));
-        assert_eq!(run.round().unwrap().hands_count(), 4, "nothing was used");
-        assert!(run.preview_play(&cards[..5]).is_ok());
+        assert!(run.preview_play(&cards[..5]).unwrap().total > 0);
+        assert_eq!(run.preview_play(&cards[..2]).unwrap().total, 0);
+
+        play(&mut run, &[0, 1]).unwrap();
+        assert_eq!(run.round().unwrap().score(), 0);
+        assert_eq!(run.round().unwrap().hands_count(), 3, "the hand is used up");
     }
 
     #[test]
@@ -1691,16 +1720,30 @@ mod tests {
         play(&mut run, &[0, 1]).unwrap();
         let hand_now = hand_of(&run);
         let again = hand_now.iter().copied().filter(|card| card.rank == Rank::Five).collect::<Vec<_>>();
-        assert!(matches!(run.preview_play(&again), Err(CoreError::BlindRule(_))), "pair twice");
-        assert!(run.preview_play(&hand_now[..1]).is_ok(), "a high card is new");
+        assert_eq!(run.preview_play(&again).unwrap().total, 0, "pair twice");
+        assert!(run.preview_play(&hand_now[..1]).unwrap().total > 0, "a high card is new");
 
         // Mouth: only the first hand type.
         boss(&mut run, Bosses::Mouth, hand);
         play(&mut run, &[0, 1]).unwrap();
         let hand_now = hand_of(&run);
-        assert!(run.preview_play(&hand_now[..1]).is_err(), "high card is another type");
+        assert_eq!(
+            run.preview_play(&hand_now[..1]).unwrap().total,
+            0,
+            "high card is another type"
+        );
         let fives = hand_now.iter().copied().filter(|card| card.rank == Rank::Five).collect::<Vec<_>>();
-        assert!(run.preview_play(&fives).is_ok(), "another pair is fine");
+        assert!(run.preview_play(&fives).unwrap().total > 0, "another pair is fine");
+
+        // Playing another type uses up a hand, and does not change which type
+        // is allowed.
+        let score = run.round().unwrap().score();
+        let hands = run.round().unwrap().hands_count();
+        let king = hand_now.iter().position(|card| card.rank == Rank::King).unwrap();
+        play(&mut run, &[king]).unwrap();
+        assert_eq!(run.round().unwrap().score(), score);
+        assert_eq!(run.round().unwrap().hands_count(), hands - 1);
+        assert!(run.preview_play(&fives).unwrap().total > 0, "still pairs only");
     }
 
     #[test]
@@ -1740,7 +1783,7 @@ mod tests {
         run.money = 10;
         boss(&mut run, Bosses::Ox, vec![]);
         // A hand that was never played, followed by one that was.
-        run.hand_play_counts.insert(ScoringHand::HighCard, 3);
+        _ = run.hand_play_counts.insert(ScoringHand::HighCard, 3);
 
         play(&mut run, &[0]).unwrap();
 
@@ -1756,11 +1799,30 @@ mod tests {
             Bosses::Ox,
             vec![c(Rank::Two, Suit::Club), c(Rank::Two, Suit::Heart), c(Rank::Nine, Suit::Club)],
         );
-        run.hand_play_counts.insert(ScoringHand::HighCard, 3);
+        _ = run.hand_play_counts.insert(ScoringHand::HighCard, 3);
 
         play(&mut run, &[0, 1]).unwrap();
 
         assert_eq!(run.money(), 10);
+    }
+
+    #[test]
+    fn destroying_every_card_does_not_get_the_round_stuck() {
+        let mut run = run(false);
+        for _ in 0..2 {
+            use_card(&mut run, Consumable::Spectral(Spectral::Immolate), &[]).unwrap();
+            run.update().unwrap();
+        }
+        assert_eq!(hand_of(&run).len(), 8);
+        assert_eq!(run.run_state(), RunState::Running);
+
+        // Without a deck to draw from, the run is over instead.
+        run.deck.try_write().unwrap().clear();
+        for _ in 0..2 {
+            use_card(&mut run, Consumable::Spectral(Spectral::Immolate), &[]).unwrap();
+        }
+        run.update().unwrap();
+        assert_eq!(run.run_state(), RunState::Finished(false));
     }
 
     #[test]
@@ -1769,8 +1831,9 @@ mod tests {
         boss(&mut run, Bosses::Hook, vec![]);
 
         play(&mut run, &[0]).unwrap();
-        // 8 cards, 1 played and replaced, then the hook takes 2.
-        assert_eq!(hand_of(&run).len(), 8 - 2);
+        // 1 played and 2 taken by the hook, and all of them are replaced.
+        assert_eq!(hand_of(&run).len(), 8);
+        assert_eq!(deck_size(&run), 52 - 8 - 3);
     }
 
     #[test]
@@ -1783,7 +1846,7 @@ mod tests {
         };
         let mut played = round.hand().try_write().unwrap().drain(..2).collect::<Vec<_>>();
         let hand_before = round.hand().try_read().unwrap().len();
-        round
+        let _breakdown = round
             .play_hand(&mut played, &run.deck, &run.hand_levels, &[], &mut run.shuffle_source)
             .unwrap();
 
@@ -1829,14 +1892,42 @@ mod tests {
         run.begin_round_as(Blind::Small);
         let played = hand_of(&run)[0];
         play(&mut run, &[0]).unwrap();
-        assert!(run.played_this_ante.contains(&played));
+        // Another card that looks the same was not played.
+        run.deck.try_write().unwrap().push(played);
 
         boss(&mut run, Bosses::Pillar, vec![]);
-        if let RunStage::Round(round) = &mut run.stage {
-            round.set_earlier_cards(run.played_this_ante.clone());
-        }
+        let rules = run.round().unwrap().score_rules();
+        let mut cards = hand_of(&run);
+        cards.extend(run.deck.try_read().unwrap().iter().copied());
+        let mut debuffed = cards.iter().filter(|card| rules.is_debuffed(card));
+        let mut card = *debuffed.next().unwrap();
+        assert!(debuffed.next().is_none(), "only the card that was played");
+        assert_eq!((card.rank, card.suit), (played.rank, played.suit));
 
-        assert!(run.round().unwrap().score_rules().is_debuffed(&played));
+        // Changing its suit does not help.
+        card.suit = if card.suit == Suit::Club { Suit::Heart } else { Suit::Club };
+        assert!(rules.is_debuffed(&card));
+
+        // The next ante starts afresh.
+        run.begin_round_as(Blind::Small);
+        assert!(hand_of(&run).iter().all(|card| !card.played_this_ante));
+        assert!(run.deck.try_read().unwrap().iter().all(|card| !card.played_this_ante));
+    }
+
+    #[test]
+    fn the_base_preview_matches_what_is_scored() {
+        let mut run = run(false);
+        run.hand_levels.level_up(ScoringHand::HighCard).unwrap();
+
+        for against in [Bosses::Arm, Bosses::Flint, Bosses::Hook] {
+            boss(&mut run, against, vec![]);
+            let breakdown = run.preview_play(&hand_of(&run)[..1]).unwrap();
+            assert_eq!(
+                run.preview_base(ScoringHand::HighCard).unwrap(),
+                (breakdown.level, breakdown.base_chips, breakdown.multiplier),
+                "{against:?}"
+            );
+        }
     }
 
     // ----- Tarots and spectrals -----
@@ -1927,7 +2018,7 @@ mod tests {
 
         use_card(&mut run, Consumable::Spectral(Spectral::Immolate), &[]).unwrap();
         assert_eq!(run.money(), 25);
-        assert_eq!(hand_of(&run).len(), 0, "only 4 cards were there");
+        assert_eq!(hand_of(&run).len(), 8, "an empty hand is drawn again");
 
         use_card(&mut run, Consumable::Spectral(Spectral::Wraith), &[]).unwrap();
         assert_eq!(run.money(), 0);
@@ -2178,7 +2269,7 @@ mod tests {
                 match run.stage() {
                     RunStage::Round(round) => {
                         if let Blind::Boss(boss) = round.blind() {
-                            bosses_seen.insert(boss);
+                            _ = bosses_seen.insert(boss);
                         }
                         fuzz_round(&mut run, &mut rng);
                     }
@@ -2226,7 +2317,6 @@ mod tests {
         let hand_len = hand_of(run).len();
         let count = rng.gen_range(1..=5.min(hand_len.max(1)));
         let mut indices = (0..hand_len).collect::<Vec<_>>();
-        use rand::seq::SliceRandom;
         indices.shuffle(rng);
         indices.truncate(count);
 

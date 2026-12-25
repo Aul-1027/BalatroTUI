@@ -3,19 +3,23 @@ use std::cmp::max;
 use ratatui::{
     buffer::Buffer,
     layout::{Constraint, Flex, Layout, Rect},
-    style::Stylize,
+    style::{Color, Style, Stylize},
     symbols::border,
     text::Line,
     widgets::{Block, Clear, StatefulWidget, Widget},
 };
 use tui_big_text::{BigText, PixelSize};
 
-use crate::TextBoxWidget;
+use crate::{TextBoxWidget, theme::MONEY_COLOR};
 
 const FULL_PIXEL_WIDTH: usize = 8;
 const QUADRANT_PIXEL_WIDTH: usize = 4;
 /// Spaces between a stat's name and its value.
 const STAT_GAP: usize = 4;
+/// Least width of the box with the stats.
+const DETAILS_MIN_WIDTH: usize = 40;
+/// Empty columns on each side of the stats.
+const DETAILS_PADDING: u16 = 4;
 
 /// [`Widget`] to display end splash screen.
 ///
@@ -42,6 +46,8 @@ pub struct SplashScreenWidget<'widget> {
     splash: &'widget str,
     /// Supporting message text to be displayed on the splash screen.
     message: &'widget str,
+    /// Color of the border and the title.
+    accent: Option<Color>,
 }
 
 impl<'widget> SplashScreenWidget<'widget> {
@@ -52,6 +58,7 @@ impl<'widget> SplashScreenWidget<'widget> {
         Self {
             splash: "",
             message: "",
+            accent: None,
         }
     }
 
@@ -70,6 +77,15 @@ impl<'widget> SplashScreenWidget<'widget> {
         self.message = message;
         self
     }
+
+    /// Update the color of the border and the title and return the
+    /// [`SplashScreenWidget`] instance.
+    #[must_use = "Splash screen widget builder returned instance must be used."]
+    #[inline]
+    pub const fn accent(mut self, accent: Option<Color>) -> Self {
+        self.accent = accent;
+        self
+    }
 }
 
 impl<'widget> StatefulWidget for SplashScreenWidget<'widget> {
@@ -77,7 +93,10 @@ impl<'widget> StatefulWidget for SplashScreenWidget<'widget> {
 
     fn render(self, area: Rect, buf: &mut Buffer, state: &mut Self::State) {
         // Prepare variables
-        let splash_line = self.splash.bold().into_centered_line();
+        let accent = self
+            .accent
+            .map_or_else(Style::new, |color| Style::new().fg(color));
+        let splash_line = self.splash.bold().into_centered_line().style(accent);
         let message_line = self.message.italic().into_centered_line();
         // Tabs are not drawn by the terminal (it only moves the cursor), which
         // leaves stale cells behind. Align with spaces instead.
@@ -94,9 +113,16 @@ impl<'widget> StatefulWidget for SplashScreenWidget<'widget> {
                         .saturating_sub(key.chars().count())
                         .saturating_add(STAT_GAP),
                 );
-                vec![key.bold(), padding.into(), value.yellow()].into()
+                vec![key.bold(), padding.into(), value.fg(MONEY_COLOR)].into()
             })
             .collect::<Vec<Line<'_>>>();
+        let details_width = stat_lines
+            .iter()
+            .map(Line::width)
+            .max()
+            .unwrap_or(0)
+            .saturating_add(usize::from(DETAILS_PADDING).saturating_mul(2))
+            .max(DETAILS_MIN_WIDTH);
         let render_big = (area.width as usize)
             > max(
                 splash_line
@@ -124,7 +150,9 @@ impl<'widget> StatefulWidget for SplashScreenWidget<'widget> {
         ])
         .flex(Flex::SpaceAround)
         .areas(area);
-        details_area = Layout::horizontal([Constraint::Length(40)])
+        details_area = Layout::horizontal([Constraint::Length(
+            u16::try_from(details_width).unwrap_or(u16::MAX),
+        )])
             .flex(Flex::SpaceAround)
             .areas::<1>(details_area)[0];
 
@@ -132,6 +160,7 @@ impl<'widget> StatefulWidget for SplashScreenWidget<'widget> {
         Clear.render(area, buf);
         Block::bordered()
             .border_set(border::DOUBLE)
+            .border_style(accent)
             .render(area, buf);
         BigText::builder()
             .lines([splash_line])
@@ -159,7 +188,7 @@ impl<'widget> StatefulWidget for SplashScreenWidget<'widget> {
 
         // TODO: Convert to table
         TextBoxWidget::bordered(stat_lines)
-            .padding(4)
+            .padding(DETAILS_PADDING)
             .render(details_area, buf);
     }
 }
@@ -172,7 +201,7 @@ mod tests {
         let area = Rect::new(0, 0, 100, 30);
         let mut buffer = Buffer::empty(area);
         // Stale content that the splash must paint over.
-        buffer.set_string(40, 22, "STALE-STALE-STALE", ratatui::style::Style::new());
+        buffer.set_string(40, 22, "STALE-STALE-STALE", Style::new());
 
         SplashScreenWidget::new()
             .splash("Title")

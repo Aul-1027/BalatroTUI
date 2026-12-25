@@ -3,12 +3,16 @@ use std::num::NonZeroUsize;
 use ratatui::{
     buffer::Buffer,
     layout::{Constraint, Flex, Layout, Rect},
-    style::Color,
+    style::{Color, Style, Stylize},
     text::Line,
     widgets::{Block, BorderType, StatefulWidget, Widget},
 };
 
-use super::{text_box::TextBoxWidget, utility::render_big_text};
+use super::{
+    text_box::TextBoxWidget,
+    theme::{CHIPS_COLOR, MULT_COLOR},
+    utility::render_big_text,
+};
 
 /// Content height for [`ScorerPreviewWidget`].
 pub const SCORER_PREVIEW_CONTENT_HEIGHT: u16 = 7;
@@ -65,6 +69,10 @@ pub struct ScorerPreviewWidget<'text> {
     /// Text content representing the scoring hand. If [`None`], the scoring
     /// hand text is not displayed.
     scoring_hand_text: Option<&'text str>,
+    /// Whether the chips just changed and light up.
+    chips_lit: bool,
+    /// Whether the multiplier just changed and lights up.
+    multiplier_lit: bool,
 }
 
 impl<'text> ScorerPreviewWidget<'text> {
@@ -74,6 +82,8 @@ impl<'text> ScorerPreviewWidget<'text> {
     pub const fn new() -> Self {
         Self {
             scoring_hand_text: None,
+            chips_lit: false,
+            multiplier_lit: false,
         }
     }
 
@@ -83,6 +93,16 @@ impl<'text> ScorerPreviewWidget<'text> {
     #[inline]
     pub const fn scoring_hand_text(mut self, text: Option<&'text str>) -> Self {
         self.scoring_hand_text = text;
+        self
+    }
+
+    /// Light up the chips or the multiplier, for example because they just
+    /// changed, and return the [`ScorerPreviewWidget`] instance.
+    #[must_use = "Score preview widget builder returned instance must be used."]
+    #[inline]
+    pub const fn lit(mut self, chips: bool, multiplier: bool) -> Self {
+        self.chips_lit = chips;
+        self.multiplier_lit = multiplier;
         self
     }
 }
@@ -108,19 +128,31 @@ impl StatefulWidget for ScorerPreviewWidget<'_> {
 
         // Render widgets
         if let Some(hand) = self.scoring_hand_text {
-            TextBoxWidget::new([Line::from(format!("{} [lvl. {}]", hand, state.level)).centered()])
+            TextBoxWidget::new([Line::from(format!("{} [lvl. {}]", hand, state.level)).bold().centered()])
                 .constraints([Constraint::Length(1)])
                 .render(scoring_hand_text_area, buf);
         }
-        for (value, color, value_area) in [
-            (state.chips, Color::Blue, chips_area),
-            (state.multiplier, Color::Red, multiplier_area),
+        for (value, color, lit, value_area) in [
+            (state.chips, CHIPS_COLOR, self.chips_lit, chips_area),
+            (
+                state.multiplier,
+                MULT_COLOR,
+                self.multiplier_lit,
+                multiplier_area,
+            ),
         ] {
-            let block = Block::bordered().border_type(BorderType::Rounded);
+            let block = Block::bordered()
+                .border_type(if lit {
+                    BorderType::Thick
+                } else {
+                    BorderType::Rounded
+                })
+                .border_style(Style::new().fg(color));
+            let color = if lit { Color::White } else { color };
             let inner = block.inner(value_area);
             block.render(value_area, buf);
             render_big_text(&value.to_string(), color, inner, buf);
         }
-        render_big_text("x", Color::Red, multiply_sign_area, buf);
+        render_big_text("x", MULT_COLOR, multiply_sign_area, buf);
     }
 }

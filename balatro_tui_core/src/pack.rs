@@ -1,7 +1,7 @@
 //! Booster packs are sold in the shop. Opening one offers a few cards of which
 //! one (or two) can be picked.
 //!
-//! Packs come in four kinds ([`PackKind`]) and three sizes ([`PackSize`]).
+//! Packs come in five kinds ([`PackKind`]) and three sizes ([`PackSize`]).
 
 use rand::{Rng, seq::SliceRandom};
 use strum::{IntoEnumIterator, VariantArray};
@@ -14,6 +14,8 @@ use crate::{
 
 /// Odds that a card from a standard pack comes enhanced, as `1 in N`.
 const ENHANCED_CARD_ODDS: u32 = 5;
+/// Enhancements that cards from a standard pack can have.
+const ENHANCEMENTS: [Enhancement; 3] = [Enhancement::Bonus, Enhancement::Mult, Enhancement::Gold];
 
 /// What a pack contains.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -194,7 +196,7 @@ impl Pack {
                         *suits.choose(rng).unwrap_or(&Suit::Spade),
                     );
                     if rng.gen_range(0..ENHANCED_CARD_ODDS) == 0 {
-                        card.enhancement = Some(Enhancement::Gold);
+                        card.enhancement = ENHANCEMENTS.choose(rng).copied();
                     }
                     Some(PackItem::Card(card))
                 })
@@ -325,6 +327,24 @@ impl OpenPack {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn standard_packs_hold_every_enhancement() {
+        let mut rng = ShuffleSource::from_seed("enhancements");
+        let pack = Pack {
+            kind: PackKind::Standard,
+            size: PackSize::Mega,
+        };
+        let found = (0..500)
+            .flat_map(|_| pack.roll(&mut rng))
+            .filter_map(|item| match item {
+                Some(PackItem::Card(card)) => card.enhancement,
+                _ => None,
+            })
+            .collect::<std::collections::HashSet<_>>();
+
+        assert_eq!(found.len(), ENHANCEMENTS.len());
+    }
     use crate::round::ShuffleSource;
 
     #[test]

@@ -7,7 +7,7 @@ use ratatui::{
     widgets::{Block, Widget},
 };
 
-use super::text_box::TextBoxWidget;
+use super::{text_box::TextBoxWidget, theme::CURSOR_COLOR};
 
 /// Width of [`RunInfoButtonWidget`].
 pub const RUN_INFO_BUTTON_WIDTH: u16 = 16;
@@ -58,14 +58,16 @@ impl Widget for RunInfoButtonWidget {
         let (border_set, style) = if self.highlighted {
             (
                 border::THICK,
-                Style::new().add_modifier(Modifier::BOLD),
+                Style::new()
+                    .fg(CURSOR_COLOR)
+                    .add_modifier(Modifier::BOLD),
             )
         } else {
             (border::ROUNDED, Style::new())
         };
 
         TextBoxWidget::bordered([Line::from("Run Info (i)").centered().style(style)])
-            .border_block(Block::bordered().border_set(border_set))
+            .border_block(Block::bordered().border_set(border_set).border_style(style))
             .render(area, buf);
     }
 }

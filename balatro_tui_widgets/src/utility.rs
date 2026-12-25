@@ -22,7 +22,7 @@ pub(crate) fn get_line_with_chips<'widget, T: Into<Span<'widget>>>(
 /// Renders `text` as big text if it fits in `area`, falling back to plain
 /// centered text otherwise. Big text uses [`PixelSize::Quadrant`], that is `4`
 /// columns and `4` rows per character.
-pub(crate) fn render_big_text(text: &str, color: Color, area: Rect, buf: &mut Buffer) {
+pub fn render_big_text(text: &str, color: Color, area: Rect, buf: &mut Buffer) {
     let glyph_width: usize = 4;
     let glyph_height: u16 = 4;
     let fits = area.height >= glyph_height

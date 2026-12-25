@@ -114,9 +114,6 @@ pub struct Round {
     played_hands: Vec<ScoringHand>,
     /// Whether a hand was played or cards were discarded yet.
     acted: bool,
-    /// Cards played earlier in the ante, which are debuffed by
-    /// [`Bosses::Pillar`].
-    earlier_cards: Vec<Card>,
 }
 
 /// Why cards are being drawn.
@@ -169,19 +166,13 @@ impl Round {
             history: vec![],
             played_hands: vec![],
             acted: false,
-            earlier_cards: vec![],
         }
-    }
-
-    /// Sets the cards played earlier in the ante.
-    pub(crate) fn set_earlier_cards(&mut self, cards: Vec<Card>) {
-        self.earlier_cards = cards;
     }
 
     /// Rules of the blind that change how cards score.
     #[must_use = "Rules must be used."]
     pub fn score_rules(&self) -> ScoreRules {
-        ScoreRules::for_blind(self.blind, &self.earlier_cards)
+        ScoreRules::for_blind(self.blind)
     }
 
     /// Hands that were played this round, in order.
@@ -191,38 +182,27 @@ impl Round {
         &self.played_hands
     }
 
-    /// Checks that the power of the blind allows playing these cards.
-    pub fn check_play(&self, cards: &[Card]) -> Result<(), CoreError> {
+    /// The rule of the blind that playing these cards would break, if any. Such
+    /// a hand can be played, but scores nothing.
+    pub fn broken_rule(&self, cards: &[Card]) -> Result<Option<&'static str>, CoreError> {
         let Blind::Boss(boss) = self.blind else {
-            return Ok(());
+            return Ok(None);
         };
 
-        match boss {
-            Bosses::Psychic if cards.len() != PSYCHIC_CARDS => {
-                Err(CoreError::BlindRule("The Psychic: you must play 5 cards"))
+        Ok(match boss {
+            Bosses::Psychic => {
+                (cards.len() != PSYCHIC_CARDS).then_some("The Psychic: you must play 5 cards")
             }
-            Bosses::Eye | Bosses::Mouth => {
-                let (hand, _) = Scorer::get_scoring_hand(cards)?;
-                let Some(hand) = hand else {
-                    return Ok(());
-                };
-
-                if boss == Bosses::Eye && self.played_hands.contains(&hand) {
-                    Err(CoreError::BlindRule(
-                        "The Eye: this hand was already played this round",
-                    ))
-                } else if boss == Bosses::Mouth
-                    && self.played_hands.first().is_some_and(|first| *first != hand)
-                {
-                    Err(CoreError::BlindRule(
-                        "The Mouth: only one hand type can be played this round",
-                    ))
-                } else {
-                    Ok(())
-                }
-            }
-            _ => Ok(()),
-        }
+            Bosses::Eye => Scorer::get_scoring_hand(cards)?
+                .0
+                .filter(|hand| self.played_hands.contains(hand))
+                .map(|_| "The Eye: this hand was already played this round"),
+            Bosses::Mouth => Scorer::get_scoring_hand(cards)?
+                .0
+                .filter(|hand| self.played_hands.first().is_some_and(|first| first != hand))
+                .map(|_| "The Mouth: only one hand type can be played this round"),
+            _ => None,
+        })
     }
 
     /// Persistent properties for the round.
@@ -289,24 +269,69 @@ impl Round {
         Ok(self.score >= self.target_score()?)
     }
 
-    /// Whether the round can no longer be won.
-    pub fn is_lost(&self) -> Result<bool, ScorerError> {
-        Ok(self.hands_count == 0 && !self.is_won()?)
+    /// Whether the round can no longer be won, because there are no hands or no
+    /// cards left to play.
+    pub fn is_lost(&self) -> Result<bool, CoreError> {
+        let stuck = self.hands_count == 0 || self.hand.try_read()?.is_empty();
+
+        Ok(stuck && !self.is_won()?)
     }
 
     /// Main entrypoint of the round. Once called, this method prepares the
     /// initial state of the round and initializes internal states.
+    ///
+    /// If the deck is smaller than the hand, all of it is drawn.
     pub fn start<R: rand::Rng + ?Sized>(
         &mut self,
         deck: &Shared<Deck>,
         rng: &mut R,
     ) -> Result<(), CoreError> {
-        let mut cards = deck
-            .try_write()?
-            .draw_random(self.properties.hand_size, rng)?;
-        self.apply_face_down(&mut cards, DrawReason::Start, rng);
-        self.hand = Shared::new(cards);
-        self.hand.try_write()?.sort_by_rank();
+        self.hand = Shared::new(vec![]);
+        self.draw_cards(self.properties.hand_size, deck, DrawReason::Start, rng)
+    }
+
+    /// Draws a new hand if there are no cards left in it, for example because
+    /// they were destroyed. Otherwise there would be nothing left to play.
+    pub fn refill_empty_hand<R: rand::Rng + ?Sized>(
+        &mut self,
+        deck: &Shared<Deck>,
+        rng: &mut R,
+    ) -> Result<(), CoreError> {
+        if !self.hand.try_read()?.is_empty() {
+            return Ok(());
+        }
+
+        self.draw_cards(self.properties.hand_size, deck, DrawReason::Discard, rng)
+    }
+
+    /// Draws up to `count` cards into the hand, or as many as the deck has.
+    fn draw_cards<R: rand::Rng + ?Sized>(
+        &self,
+        count: usize,
+        deck: &Shared<Deck>,
+        reason: DrawReason,
+        rng: &mut R,
+    ) -> Result<(), CoreError> {
+        let mut deck = deck.try_write()?;
+        let draw_size = count.min(deck.len());
+        let mut cards = deck.draw_random(draw_size, rng)?;
+        self.apply_face_down(&mut cards, reason, rng);
+        self.hand.try_write()?.append(&mut cards);
+
+        self.arrange_hand()
+    }
+
+    /// Sorts the hand by rank. Cards that are face down stay behind the others
+    /// in the order they were drawn, so that their position does not give away
+    /// what they are.
+    pub(crate) fn arrange_hand(&self) -> Result<(), CoreError> {
+        let mut hand = self.hand.try_write()?;
+        let (mut hidden, mut visible) = hand
+            .drain(..)
+            .partition::<Vec<_>, _>(|card| card.face_down);
+        visible.sort_by_rank();
+        hand.append(&mut visible);
+        hand.append(&mut hidden);
 
         Ok(())
     }
@@ -391,8 +416,8 @@ impl Round {
         Ok(())
     }
 
-    /// Draws new cards at the end of a hand played or discarded and adds
-    /// previous cards to history drain.
+    /// Refills the hand up to its size at the end of a hand played or discarded
+    /// and adds previous cards to history drain.
     ///
     /// If the deck is running low, only as many cards as remain are drawn.
     fn deal_cards<R: rand::Rng + ?Sized>(
@@ -414,19 +439,10 @@ impl Round {
             }
         }
 
-        let mut deck = deck.try_write()?;
-        let wanted = if self.blind == Blind::Boss(Bosses::Serpent) {
-            SERPENT_DRAW
-        } else {
-            last_cards.len()
-        };
-        let draw_size = wanted.min(deck.len());
-        let mut new_cards = deck.draw_random(draw_size, rng)?;
-        self.apply_face_down(&mut new_cards, reason, rng);
         self.history.append(last_cards);
-        self.hand.try_write()?.append(&mut new_cards);
 
-        // The Hook discards random cards after a hand was played.
+        // The Hook discards random cards after a hand was played. They are
+        // replaced like any other discarded card.
         if self.blind == Blind::Boss(Bosses::Hook) && reason == DrawReason::Play {
             let mut hand = self.hand.try_write()?;
             for _ in 0..HOOK_DISCARDS.min(hand.len()) {
@@ -436,14 +452,21 @@ impl Round {
                 self.history.push(card);
             }
         }
-        self.hand.try_write()?.sort_by_rank();
 
-        Ok(())
+        let wanted = if self.blind == Blind::Boss(Bosses::Serpent) {
+            SERPENT_DRAW
+        } else {
+            let held = self.hand.try_read()?.len();
+            self.properties.hand_size.saturating_sub(held)
+        };
+
+        self.draw_cards(wanted, deck, reason, rng)
     }
 
     /// Plays the selected cards and scores the hand.
     ///
-    /// Fails without changing anything if the blind does not allow the play.
+    /// A hand that breaks the rule of the blind is used up but scores nothing,
+    /// see [`Self::broken_rule()`].
     pub fn play_hand<R: rand::Rng + ?Sized>(
         &mut self,
         played_cards: &mut Vec<Card>,
@@ -455,20 +478,19 @@ impl Round {
         if self.hands_count == 0 {
             return Err(CoreError::HandsExhaustedError);
         }
-        self.check_play(played_cards)?;
         let (scoring_hand, _) = Scorer::get_scoring_hand(played_cards)?;
-        let breakdown =
+        let mut breakdown =
             Scorer::score_breakdown(played_cards, levels, jokers, &self.score_rules())?;
+        if self.broken_rule(played_cards)?.is_some() {
+            breakdown = breakdown.scoring_nothing();
+        }
         let gained = breakdown.total;
 
         self.hands_count = self
             .hands_count
             .checked_sub(1)
             .ok_or(ArithmeticError::Overflow("subtraction"))?;
-        self.score = self
-            .score
-            .checked_add(gained)
-            .ok_or(ArithmeticError::Overflow("addition"))?;
+        self.score = self.score.saturating_add(gained);
         self.played_hands.extend(scoring_hand);
 
         self.deal_cards(played_cards, deck, DrawReason::Play, rng)?;
@@ -584,12 +606,76 @@ mod tests {
         round.start(&deck, &mut rng).unwrap();
         let mut played = round.hand().try_write().unwrap().drain(..2).collect::<Vec<_>>();
 
-        round
+        let _breakdown = round
             .play_hand(&mut played, &deck, &HandLevels::default(), &[], &mut rng)
             .unwrap();
 
         assert_eq!(round.hand().try_read().unwrap().len(), 1);
         assert!(deck.try_read().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_deck_smaller_than_the_hand_is_drawn_completely() {
+        let deck = Shared::new(Vec::standard()[..4].to_vec());
+        let mut round = round(8);
+
+        round
+            .start(&deck, &mut ShuffleSource::from_seed("small"))
+            .unwrap();
+
+        assert_eq!(round.hand().try_read().unwrap().len(), 4);
+        assert!(!round.is_lost().unwrap());
+    }
+
+    #[test]
+    fn a_round_without_any_cards_left_is_lost() {
+        let deck = Shared::new(vec![]);
+        let mut round = round(8);
+
+        round
+            .start(&deck, &mut ShuffleSource::from_seed("none"))
+            .unwrap();
+
+        assert!(round.is_lost().unwrap());
+    }
+
+    #[test]
+    fn face_down_cards_do_not_reveal_their_rank_by_position() {
+        let deck = Shared::new(Vec::standard());
+        let mut rng = ShuffleSource::from_seed("hidden");
+        let mut round = round(8);
+        round.blind = Blind::Boss(Bosses::Mark);
+        // Draw everything, so that all twelve face cards are in hand.
+        round.properties.hand_size = 52;
+        round.start(&deck, &mut rng).unwrap();
+        let hand = round.hand().try_read().unwrap().clone();
+        let (visible, hidden) = hand.split_at(40);
+
+        assert!(visible.iter().all(|card| !card.face_down));
+        assert_eq!(visible.to_vec(), visible.sorted_by_rank());
+        assert!(hidden.iter().all(|card| card.face_down));
+        assert_ne!(hidden.to_vec(), hidden.sorted_by_rank());
+
+        // Arranging again keeps them where they are.
+        round.arrange_hand().unwrap();
+        assert_eq!(*round.hand().try_read().unwrap(), hand);
+    }
+
+    #[test]
+    fn a_score_that_is_too_large_wins_instead_of_failing() {
+        let deck = Shared::new(Vec::standard());
+        let mut rng = ShuffleSource::from_seed("large");
+        let mut round = round(8);
+        round.start(&deck, &mut rng).unwrap();
+        round.set_score(usize::MAX - 1);
+        let mut cards = round.hand().try_write().unwrap().drain(..1).collect::<Vec<_>>();
+
+        let _breakdown = round
+            .play_hand(&mut cards, &deck, &HandLevels::default(), &[], &mut rng)
+            .unwrap();
+
+        assert_eq!(round.score(), usize::MAX);
+        assert!(round.is_won().unwrap());
     }
 
     #[test]
@@ -619,7 +705,7 @@ mod tests {
         let mut round = round(5);
         round.start(&deck, &mut rng).unwrap();
         let mut cards = round.hand().try_write().unwrap().drain(..2).collect::<Vec<_>>();
-        round
+        let _breakdown = round
             .play_hand(&mut cards, &deck, &HandLevels::default(), &[], &mut rng)
             .unwrap();
 
